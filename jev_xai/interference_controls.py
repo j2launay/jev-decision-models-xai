@@ -46,7 +46,7 @@ def run(cfg: ExperimentConfig, model: str, out_dir: Path) -> pd.DataFrame:
     instances = load_or_build_expanded_dataset(cfg)
     cache = ResponseCache(cfg.cache_path)
     rows = []
-    with _client(cfg, model, cache) as client:
+    with _client(cfg, model, cache, concurrency=8) as client:
         for task_name, task in TASKS.items():
             group = [i for i in instances if i.task == task_name]
             states = [task.state(i.segments) for i in group]
@@ -54,9 +54,9 @@ def run(cfg: ExperimentConfig, model: str, out_dir: Path) -> pd.DataFrame:
             variants = {
                 "separate": {h: client.decide_batch(states, task.head_questions(h)) for h in HEADS},
                 "joint_cn": client.decide_batch(states, {CHOICE: qc, NOUL: qn}),
-                "joint_nc": client.decide_batch(states, {NOUL: qn, CHOICE: qc}),
+                "joint_nc": client.decide_batch(states, {NOUL: qn, CHOICE: qc}, preserve_order=True),
                 "dummy": {h: client.decide_batch(states, {h: task.questions[h], DUMMY: DUMMY_Q}) for h in HEADS},
-                "shuffled_opts": client.decide_batch(states, {CHOICE: _shuffled_choice(qc, cfg.seed)}),
+                "shuffled_opts": client.decide_batch(states, {CHOICE: _shuffled_choice(qc, cfg.seed)}, preserve_order=True),
             }
             for k, inst in enumerate(tqdm(group, desc=f"{model} {task_name}", leave=False)):
                 for head in HEADS:

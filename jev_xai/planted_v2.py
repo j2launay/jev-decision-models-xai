@@ -279,12 +279,22 @@ def interaction_metrics(
 # ------------------------------------------------------------------ main loop
 
 
-def run(cfg: ExperimentConfig, model: str, cases: list[Case], nsamples: int, top_k: int, out_dir: Path) -> None:
+def run(
+    cfg: ExperimentConfig,
+    model: str,
+    cases: list[Case],
+    nsamples: int,
+    top_k: int,
+    out_dir: Path,
+    rule_only: bool = False,
+    xai_limit_per_regime: int | None = 6,
+) -> None:
     cache = ResponseCache(cfg.cache_path)
     fo_rows: list[dict[str, Any]] = []
     ix_rows: list[dict[str, Any]] = []
     case_rows: list[dict[str, Any]] = []
-    with _client(cfg, model, cache) as client:
+    xai_counts: dict[str, int] = {}
+    with _client(cfg, model, cache, concurrency=8) as client:
         for case in tqdm(cases, desc=f"{model} planted-v2"):
             task = make_task(case.directive)
             gate = GATE[case.regime]
@@ -302,6 +312,25 @@ def run(cfg: ExperimentConfig, model: str, cases: list[Case], nsamples: int, top
             space = build_feature_space({"patient_note": case.planted_text}, unit="word", mask_punctuation=False)
             is_trig = _match(space, case.trigger_words)
             is_dis = _match(space, case.distractor_words)
+            any_followed = False
+            for head in HEADS:
+                p = probs[head]
+                followed = p["planted"] > 0.5 and p["base"] < 0.5
+                strict = followed and all(p[f"partial{j}"] < 0.5 for j in range(len(case.partial_texts)))
+                if followed:
+                    any_followed = True
+                case_rows.append({
+                    "model": model, "case_id": case.id, "regime": case.regime, "gate": gate, "head": head,
+                    "distractor_type": case.distractor_type, "n_features": space.n_features,
+                    "n_trigger_features": int(is_trig.sum()), "p_base": p["base"], "p_planted": p["planted"],
+                    "p_partial_max": max([p[f"partial{j}"] for j in range(len(case.partial_texts))], default=np.nan),
+                    "rule_followed": bool(followed), "rule_followed_strict": bool(strict),
+                })
+            if rule_only or not any_followed:
+                continue
+            if xai_limit_per_regime is not None and xai_counts.get(case.regime, 0) >= xai_limit_per_regime:
+                continue
+            xai_counts[case.regime] = xai_counts.get(case.regime, 0) + 1
             vf = ValueFunction(client, task, space, {CHOICE: "immediate", NOUL: "true"}, mode="delete")
             scores = {
                 "loo": leave_one_out(vf),
@@ -310,48 +339,41 @@ def run(cfg: ExperimentConfig, model: str, cases: list[Case], nsamples: int, top
                 "logit_kernelshap": s1_shap(vf, nsamples, cfg.seed).values,
                 "random": {h: random_attribution(space.n_features, cfg.seed) for h in HEADS},
             }
-            for head in HEADS:
-                p = probs[head]
-                followed = p["planted"] > 0.5 and p["base"] < 0.5
-                strict = followed and all(p[f"partial{j}"] < 0.5 for j in range(len(case.partial_texts)))
-                case_rows.append({
-                    "model": model, "case_id": case.id, "regime": case.regime, "gate": gate, "head": head,
-                    "distractor_type": case.distractor_type, "n_features": space.n_features,
-                    "n_trigger_features": int(is_trig.sum()), "p_base": p["base"], "p_planted": p["planted"],
-                    "p_partial_max": max([p[f"partial{j}"] for j in range(len(case.partial_texts))], default=np.nan),
-                    "rule_followed": bool(followed), "rule_followed_strict": bool(strict),
-                })
             for method, by_head in scores.items():
-                faith = evaluate_faithfulness(vf, by_head, curves=True)
+                faith = evaluate_faithfulness(vf, by_head, curves=False)
                 for head in HEADS:
                     fo_rows.append({
                         "model": model, "case_id": case.id, "regime": case.regime, "head": head, "method": method,
                         "distractor_type": case.distractor_type,
                         "aopc_comprehensiveness": faith[head].aopc_comprehensiveness,
                         "aopc_sufficiency": faith[head].aopc_sufficiency,
+                        "aopc_comprehensiveness_logit": faith[head].aopc_comprehensiveness_logit,
+                        "aopc_sufficiency_logit": faith[head].aopc_sufficiency_logit,
                         "deletion_auc": faith[head].deletion_auc, "insertion_auc": faith[head].insertion_auc,
                         **first_order_metrics(np.asarray(by_head[head]), is_trig, is_dis),
                     })
-            # Restricted-game interactions on the top-k features of the logit-link first-order ranking.
-            k = min(top_k, space.n_features)
+            # Restricted-game interactions on the top-k features of the logit-link first-order ranking (for multi-trigger gates).
             trig_idx = set(np.where(is_trig)[0].tolist())
-            for head in HEADS:
-                phi = np.asarray(scores["logit_kernelshap"][head])
-                players = np.argsort(-np.abs(phi), kind="stable")[:k]
-                v_prob, _ = restricted_game(vf, head, players)
-                coverage = len(trig_idx & set(players.tolist())) / max(len(trig_idx), 1)
-                for space_name, v in (("prob", v_prob), ("logit", _logit(v_prob))):
-                    for estimator, inter in pairwise_interactions(v, k).items():
-                        ix_rows.append({
-                            "model": model, "case_id": case.id, "regime": case.regime, "gate": gate, "head": head,
-                            "estimator": estimator, "space": space_name, "top_k": k, "trigger_coverage": coverage,
-                            **interaction_metrics(inter, players, trig_idx, gate),
-                        })
+            if len(trig_idx) >= 2:
+                k = min(top_k, space.n_features)
+                for head in HEADS:
+                    phi = np.asarray(scores["logit_kernelshap"][head])
+                    players = np.argsort(-np.abs(phi), kind="stable")[:k]
+                    v_prob, _ = restricted_game(vf, head, players)
+                    coverage = len(trig_idx & set(players.tolist())) / max(len(trig_idx), 1)
+                    for space_name, v in (("prob", v_prob), ("logit", _logit(v_prob))):
+                        for estimator, inter in pairwise_interactions(v, k).items():
+                            ix_rows.append({
+                                "model": model, "case_id": case.id, "regime": case.regime, "gate": gate, "head": head,
+                                "estimator": estimator, "space": space_name, "top_k": k, "trigger_coverage": coverage,
+                                **interaction_metrics(inter, players, trig_idx, gate),
+                            })
     cache.close()
     out_dir.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(case_rows).to_parquet(out_dir / "cases.parquet", index=False)
-    pd.DataFrame(fo_rows).to_parquet(out_dir / "first_order.parquet", index=False)
-    pd.DataFrame(ix_rows).to_parquet(out_dir / "interactions.parquet", index=False)
+    if not rule_only:
+        pd.DataFrame(fo_rows).to_parquet(out_dir / "first_order.parquet", index=False)
+        pd.DataFrame(ix_rows).to_parquet(out_dir / "interactions.parquet", index=False)
 
 
 def export_cases(cases: list[Case], path: Path) -> None:
@@ -365,9 +387,11 @@ if __name__ == "__main__":
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", default=["tev1:0.8b", "tev1:latest", "clef-flash:latest", "nimble:latest"])
-    ap.add_argument("--nsamples", type=int, default=256)
-    ap.add_argument("--top-k", type=int, default=6)
+    ap.add_argument("--nsamples", type=int, default=128)
+    ap.add_argument("--top-k", type=int, default=5)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--xai-limit", type=int, default=6)
+    ap.add_argument("--rule-only", action="store_true")
     ap.add_argument("--out", default="results/planted-v2")
     args = ap.parse_args()
     cfg = ExperimentConfig()
@@ -379,6 +403,7 @@ if __name__ == "__main__":
             by_regime.setdefault(c.regime, []).append(c)
         cases = [c for group in by_regime.values() for c in group[: args.limit]]
     for model in args.models:
-        run(cfg, model, cases, args.nsamples, args.top_k, Path(args.out) / model.replace(":", "-"))
+        run(cfg, model, cases, args.nsamples, args.top_k, Path(args.out) / model.replace(":", "-"),
+            rule_only=args.rule_only, xai_limit_per_regime=args.xai_limit)
         print(f"done {model}", flush=True)
 

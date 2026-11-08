@@ -1,25 +1,37 @@
 \begin{tabular}{llrrrrrr}
 \toprule
- & & \multicolumn{3}{c}{Ground-Truth Trigger Recovery} & \multicolumn{3}{c}{Intervention Faithfulness} \\
-\cmidrule(lr){3-5}\cmidrule(lr){6-8}
-Regime & Method & Prec@$g\,\uparrow$ & Mass Share\,$\uparrow$ & MRR\,$\uparrow$ & Comp.\,$\uparrow$ & Del.\,AUC\,$\downarrow$ & Ins.\,AUC\,$\uparrow$ \\
+ & & \multicolumn{2}{c}{Ground-Truth Trigger Recovery} & \multicolumn{4}{c}{Intervention Faithfulness} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-8}
+Regime & Method & Prec@$g\,\uparrow$ & Mass Share\,$\uparrow$ & Comp.\,($\Delta p$)\,$\uparrow$ & Comp.\,($\Delta\ell$)\,$\uparrow$ & Del.\,AUC\,$\downarrow$ & Ins.\,AUC\,$\uparrow$ \\
 \midrule
-Single Trigger ($g{=}1$) & LOO & \textbf{1.000} & 0.896 & \textbf{1.000} & 0.906 & 0.038 & \textbf{0.940} \\
- & LIME & \textbf{1.000} & 0.906 & \textbf{1.000} & 0.906 & 0.040 & 0.935 \\
- & KernelSHAP & \textbf{1.000} & \textbf{0.908} & \textbf{1.000} & 0.906 & 0.037 & 0.935 \\
- & S1-SHAP (ours) & \textbf{1.000} & 0.852 & \textbf{1.000} & \textbf{0.906} & \textbf{0.037} & 0.931 \\
- & Random & 0.000 & 0.049 & 0.118 & 0.123 & 0.506 & 0.421 \\
+Single Trigger ($g{=}1$) ($n{=}22$) & LOO & \textbf{1.000} & 0.773 & 0.730 & 6.912 & 0.045 & 0.861 \\
+ & LIME & \textbf{1.000} & 0.839 & 0.730 & 6.959 & 0.045 & 0.862 \\
+ & KernelSHAP & \textbf{1.000} & \textbf{0.872} & 0.731 & 7.005 & 0.044 & \textbf{0.867} \\
+ & S1-SHAP (logit-KS) & \textbf{1.000} & 0.829 & \textbf{0.731} & \textbf{7.061} & \textbf{0.043} & 0.865 \\
+ & Random & 0.000 & 0.062 & 0.079 & 0.595 & 0.458 & 0.400 \\
 \midrule
-Dual OR-Trigger ($g{=}2$) & LOO & 0.609 & 0.615 & 0.572 & 0.322 & 0.470 & 0.905 \\
- & LIME & 0.845 & 0.528 & 0.704 & 0.606 & 0.168 & \textbf{0.944} \\
- & KernelSHAP & \textbf{1.000} & \textbf{0.858} & \textbf{0.750} & 0.729 & 0.086 & 0.944 \\
- & S1-SHAP (ours) & \textbf{1.000} & 0.853 & \textbf{0.750} & \textbf{0.730} & \textbf{0.084} & 0.944 \\
- & Random & 0.164 & 0.141 & 0.292 & 0.207 & 0.479 & 0.690 \\
+Dual OR-Trigger ($g{=}2$) ($n{=}28$) & LOO & 0.714 & 0.739 & 0.464 & 4.276 & 0.277 & 0.921 \\
+ & LIME & 0.893 & 0.601 & 0.620 & 5.736 & 0.130 & 0.924 \\
+ & KernelSHAP & \textbf{1.000} & \textbf{0.880} & 0.722 & 6.751 & \textbf{0.077} & \textbf{0.927} \\
+ & S1-SHAP (logit-KS) & \textbf{1.000} & 0.837 & \textbf{0.722} & \textbf{6.792} & 0.077 & 0.926 \\
+ & Random & 0.000 & 0.102 & 0.056 & 0.382 & 0.587 & 0.422 \\
 \midrule
-Multi OR-Trigger ($g{=}3$) & LOO & 0.650 & 0.587 & 0.504 & 0.279 & 0.450 & 0.938 \\
- & LIME & 0.667 & 0.562 & 0.528 & 0.442 & 0.215 & 0.941 \\
- & KernelSHAP & \textbf{0.983} & 0.732 & \textbf{0.608} & \textbf{0.513} & \textbf{0.128} & 0.945 \\
- & S1-SHAP (ours) & 0.974 & \textbf{0.745} & 0.608 & 0.504 & 0.136 & \textbf{0.946} \\
- & Random & 0.085 & 0.116 & 0.122 & 0.061 & 0.759 & 0.566 \\
+Multi OR-Trigger ($g{=}3$) ($n{=}28$) & LOO & 0.643 & 0.653 & 0.444 & 3.878 & 0.256 & 0.895 \\
+ & LIME & 0.571 & 0.549 & 0.440 & 3.781 & 0.213 & 0.866 \\
+ & KernelSHAP & \textbf{1.000} & 0.808 & \textbf{0.618} & \textbf{5.594} & \textbf{0.110} & \textbf{0.929} \\
+ & S1-SHAP (logit-KS) & \textbf{1.000} & \textbf{0.818} & 0.610 & 5.580 & 0.112 & 0.929 \\
+ & Random & 0.405 & 0.212 & 0.132 & 1.273 & 0.543 & 0.853 \\
+\midrule
+Dual AND-Trigger ($g{=}2$) ($n{=}26$) & LOO & \textbf{1.000} & \textbf{0.802} & \textbf{0.685} & 6.411 & 0.032 & \textbf{0.784} \\
+ & LIME & 0.981 & 0.689 & 0.684 & 6.382 & 0.032 & 0.777 \\
+ & KernelSHAP & \textbf{1.000} & 0.779 & 0.684 & 6.286 & 0.032 & 0.773 \\
+ & S1-SHAP (logit-KS) & 0.981 & 0.768 & 0.685 & \textbf{6.415} & \textbf{0.032} & 0.764 \\
+ & Random & 0.231 & 0.132 & 0.295 & 2.680 & 0.241 & 0.334 \\
+\midrule
+Near-Miss Distractor ($g{=}1$) ($n{=}24$) & LOO & 0.958 & 0.689 & 0.741 & 6.356 & 0.058 & 0.853 \\
+ & LIME & \textbf{1.000} & 0.717 & 0.743 & 6.340 & 0.054 & 0.860 \\
+ & KernelSHAP & \textbf{1.000} & \textbf{0.755} & 0.748 & 6.397 & 0.052 & \textbf{0.863} \\
+ & S1-SHAP (logit-KS) & \textbf{1.000} & 0.717 & \textbf{0.749} & \textbf{6.481} & \textbf{0.050} & 0.859 \\
+ & Random & 0.000 & 0.043 & 0.190 & 1.351 & 0.421 & 0.477 \\
 \bottomrule
 \end{tabular}

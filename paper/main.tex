@@ -31,39 +31,39 @@
 
 \begin{abstract}
 ``System~1'' decision models (pioneered by TypeSafe AI's Jev) replace autoregressive text generation with a single forward pass returning typed, structured probability distributions over declared schemas (\emph{Choice}, \emph{Score}, \emph{Noul}).
-While widely deployed for low-latency routing, policy checks, and automated triage, their statistical calibration and post-hoc explainability remain uncharacterized.
-We introduce an open, deterministic audit benchmark that systematically evaluates System~1 decision models across calibration under label-preserving perturbations, cross-question interference in multi-query requests, and post-hoc attribution faithfulness.
-Evaluating five open-weight models ($0.8\text{B}$ to $27\text{B}$) alongside a generative System~2 baseline across natural language inference (e-SNLI), adversarial syntactic shortcuts (HANS), clinical triage vignettes ($N=450$), high-throughput prompt injection defense (Tensor Trust, $N=150$), and a planted logic-gate trigger suite yields five principal findings:
-(1)~provider \texttt{confidence} is an exact closed-form transform of distributional dispersion ($1 - H(p)/\ln K$ across sub-10B models, and normalized margin on \texttt{Clef-27B}) rather than empirical accuracy;
-(2)~co-asking multiple questions in a single payload induces severe cross-question interference at sub-billion scale ($22.4\%$ binary flips on \texttt{Tev1-0.8B}), which capacity scaling ($\ge 4\text{B}$) largely mitigates;
-(3)~System~1 models are $18\times$--$187\times$ faster and substantially better calibrated than generative baselines under adversarial syntactic shifts ($\text{ECE}_w = 0.032$ vs.\ $0.246$);
-(4)~for inline security guardrails, capacity scaling unlocks up to $94.7\%$ injection recall with strictly $0.0\%$ false alarms at millisecond latencies ($19$--$56$~ms vs.\ $426$~ms for generative LLMs); and
-(5)~single-pass inference renders coalition-based XAI practically interactive ($1.3$--$3.2$~s per input), while our proposed logit-space adaptation, \textbf{S1-SHAP}, resolves probability saturation to achieve $100\%$ ground-truth boolean logic gate recovery where probability-space explainers fail.
+While deployed for low-latency routing, policy checks, and automated triage, their statistical calibration and post-hoc explainability remain uncharacterized.
+We introduce an open, deterministic audit benchmark that evaluates System~1 decision models across calibration under label-preserving perturbations, cross-question interference in multi-query requests, and post-hoc attribution faithfulness.
+Evaluating five open-weight models ($0.8\text{B}$ to $27\text{B}$) alongside generative System~2 baselines---both single-token log-probability scoring and structured JSON/Chain-of-Thought decoding---across natural language inference (e-SNLI), adversarial syntactic shortcuts (HANS), synthetic clinical triage vignettes ($N=900$, $n=300$ per dataset), adversarial prompt injection defense (Tensor Trust, $N=250$ including hard benign negatives), and an $86$-case programmatic logic-gate trigger suite yields five findings:
+(1)~the provider \texttt{confidence} field is an exact closed-form dispersion transform ($1 - H(p)/\ln K$ across sub-10B models, and normalized margin on \texttt{Clef-27B}) rather than empirical accuracy;
+(2)~bundling multiple questions in a single request induces directional cross-question interference governed by causal prompt ordering and post-training recipe ($11.7\%$--$22.4\%$ binary flips on \texttt{Tev1-0.8B}, vs.\ $0.1\%$--$0.2\%$ on \texttt{Tev1-4B});
+(3)~System~1 models with $\ge 4\text{B}$ parameters are substantially faster and better calibrated under adversarial syntactic shifts ($\text{ECE}_w = 0.030$--$0.087$) than both single-token logprob ($\text{ECE}_w = 0.144$) and structured JSON ($\text{ECE}_w = 0.378$) System~2 baselines;
+(4)~for inline prompt-injection guardrails ($N=250$), $\ge 4\text{B}$ System~1 models reach $0.988$--$0.998$ AUROC and up to $95.2\%$ recall with $0.0\%$ false alarms on both standard and hard benign queries at $48$--$60$~ms latency; and
+(5)~single-pass inference makes $512$-coalition XAI interactive ($1.3$--$3.2$~s per input), while instantiating KernelSHAP with a logit link (\textbf{S1-SHAP}) mitigates softmax saturation on disjunctive OR gates ($89.3\%$--$100.0\%$ pairwise interaction gate recovery vs.\ $57.1\%$--$82.1\%$ in probability space) and improves logit-space faithfulness ($p_{\text{adj}} = 0.004$).
 \end{abstract}
 
 \section{Introduction}
-Most large language models (LLMs) deployed for classification or decision-making---such as GPT-4~\cite{achiam2023gpt4}, Llama~3~\cite{dubey2024llama3}, Mistral~\cite{jiang2023mistral}, or Qwen~\cite{yang2024qwen2}---operate as generative ``System~2'' engines: they sample natural language tokens autoregressively and rely on downstream parsing to extract a final decision.
-Decision models of the Jev family take a fundamentally different route~\cite{typesafe2026jev,systemone2026api}.
+Most large language models (LLMs) deployed for classification or decision-making---such as GPT-4~\cite{achiam2023gpt4}, Llama~3~\cite{dubey2024llama3}, Mistral~\cite{jiang2023mistral}, or Qwen~\cite{yang2024qwen2}---operate as generative ``System~2'' engines: they decode tokens autoregressively or score prompt templates via next-token log-probabilities~\cite{kadavath2022language,desai2020calibration}.
+Decision models of the Jev family take a different route~\cite{typesafe2026jev,systemone2026api}.
 Inspired by fast, intuitive ``System~1'' cognition~\cite{kahneman2011thinking}, the caller supplies a structured state and a set of typed questions, and the model answers each question with an explicit probability distribution over declared options in a single forward pass.
 Three core decision primitives standardize this paradigm:
 \emph{Choice} selects one option from a finite categorical set, \emph{Score} rates the input on an ordinal rubric, and \emph{Noul} returns the probability that a binary proposition is true.
-In autumn 2026, this architecture rapidly transitioned from a proprietary paradigm into an explosive open ecosystem within a span of barely four weeks: following TypeSafe~AI's pioneering launch of \texttt{Jev} on September 15, 2026~\cite{typesafe2026jev}, open-weight decision models were introduced in rapid succession---including Bespoke~Labs' \texttt{Nimble} (9B) on September 18, 2026~\cite{bespoke2026nimble}, Together~AI's \texttt{Tev1} series (0.8B and 4B) on September 23, 2026~\cite{ollama2026tev1}, Cloudflare's multimodal \texttt{Clef} (27B) and \texttt{Clef-flash} (9B) on October 1, 2026~\cite{cloudflare2026clef}, and Perplexity's \texttt{pplx-decider}~\cite{perplexity2026decider}---supported natively for consumer-grade GPU deployment via local runtimes such as Ollama~\cite{ollama2026decision}.
+Following TypeSafe~AI's release of \texttt{Jev} in September 2026~\cite{typesafe2026jev}, several open-weight decision models were introduced within weeks---including Bespoke~Labs' \texttt{Nimble} (9B)~\cite{bespoke2026nimble}, Together~AI's \texttt{Tev1} series (0.8B and 4B)~\cite{ollama2026tev1}, Cloudflare's multimodal \texttt{Clef} (27B) and \texttt{Clef-flash} (9B)~\cite{cloudflare2026clef}, and Perplexity's \texttt{pplx-decider}~\cite{perplexity2026decider}---supported for local GPU deployment via runtimes such as Ollama~\cite{ollama2026decision}.
 
-Two properties make System~1 decision models uniquely compelling for explainable AI (XAI).
-First, because the native output is a continuous probability distribution over fixed classes rather than free-form text, black-box perturbation-based attribution methods such as LIME~\cite{ribeiro2016} and KernelSHAP~\cite{lundberg2017} apply directly without fragile text parsing or next-token logit approximations.
+Two properties make System~1 decision models compelling for explainable AI (XAI).
+First, because the native output is a continuous probability distribution over fixed classes rather than free-form text, black-box perturbation-based attribution methods such as LIME~\cite{ribeiro2016} and KernelSHAP~\cite{lundberg2017} apply directly without text parsing.
 Second, single-pass inference is fast and deterministic enough to evaluate hundreds of feature coalitions per input at a fraction of the cost of autoregressive generation.
-However, the very same design raises urgent trust and transparency questions.
-Unlike generative models that can emit Chain-of-Thought rationales~\cite{wei2022cot}, a decision model returns bare probabilities with zero textual justification.
+However, the same design raises trust and transparency questions.
+Unlike generative models that can emit Chain-of-Thought rationales~\cite{wei2022cot}, a decision model returns bare probabilities with no textual justification.
 A numerical probability returned without context is easy for downstream users or automated agents to over-trust, especially if the underlying classifier relies on shallow lexical heuristics~\cite{geirhos2020,mccoy2019}.
-Whether the returned confidence scores are genuinely calibrated, whether they remain stable under harmless input perturbations, and whether post-hoc XAI methods like SHAP and LIME can faithfully recover the features driving their decisions have not yet been systematically investigated.
+Whether the returned confidence scores are genuinely calibrated, whether they remain stable under harmless input perturbations, and whether post-hoc XAI methods can faithfully recover the features driving their decisions have not yet been systematically investigated.
 
-This paper presents a comprehensive explainability and calibration audit of Jev-style System~1 decision models.
+This paper presents an explainability and calibration audit of Jev-style System~1 decision models.
 Our contributions are:
 \begin{itemize}
-\item \textbf{An open, deterministic XAI and calibration benchmark} that queries System~1 decision models, enforces strict schema validation, caches bit-identical responses by weight digest, and evaluates calibration, perturbation robustness, and post-hoc attribution faithfulness (Leave-One-Out, LIME, KernelSHAP, and our proposed \textbf{S1-SHAP}) at word and subword granularity;
-\item \textbf{Logit-link KernelSHAP adaptation (\textbf{S1-SHAP}) and logic gate recovery:} We evaluate KernelSHAP instantiated with an inverse-sigmoid (logit) link function to mitigate softmax probability saturation on sharp decision heads at zero additional model calls, and show that this representation is strictly necessary to recover underlying boolean logic gates (OR vs.\ AND gates) via pairwise Shapley interaction indices;
-\item \textbf{Two structural findings on the System~1 interface} that directly impact real-world deployments: (1) the returned \texttt{confidence} field is an exact deterministic dispersion transform ($1 - H(p)/\ln K$ on sub-10B models, and normalized margin on \texttt{Clef-27B}) rather than calibrated accuracy, and (2) co-asking multiple questions in a single request induces strong cross-question interference;
-\item \textbf{A multi-model, multi-dataset empirical evaluation} across e-SNLI~\cite{camburu2018}, HANS~\cite{mccoy2019}, clinical triage vignettes with known causal spans ($N=450$ expanded cohort), high-throughput adversarial prompt injection guardrails (Tensor Trust~\cite{toyer2023tensortrust}, $N=150$), and a new \textbf{Planted System-Rule (Hidden Trigger) XAI Benchmark} with exact ground-truth trigger rules injected in the unmasked directive schema, comparing five open-weight System~1 models across four parameter scales---\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, \texttt{Clef-Flash-9B}, and \texttt{Clef-27B}---against a generative System~2 baseline (\texttt{Gemma4-8B} JSON and Chain-of-Thought).
+\item \textbf{An open, deterministic XAI and calibration benchmark} that queries System~1 decision models, enforces strict schema validation, caches bit-identical responses by weight digest, and evaluates calibration, perturbation robustness, and post-hoc attribution faithfulness (Leave-One-Out, LIME, KernelSHAP, and logit-link KernelSHAP, denoted \textbf{S1-SHAP}) at word and subword granularity;
+\item \textbf{Systematic evaluation of logit-link KernelSHAP (\textbf{S1-SHAP}) on saturated decision heads:} We audit KernelSHAP with an inverse-sigmoid (logit) link function~\cite{lundberg2017} against probability-space baselines at zero additional model calls, characterizing both when probability and logit links perform comparably (non-saturated first-order regimes and conjunctive AND gates) and when the logit link is decisive (higher-order Shapley interaction recovery under disjunctive OR saturation and logit-space faithfulness on sharp heads);
+\item \textbf{Two structural findings on the System~1 interface} that directly impact deployments: (1) the returned \texttt{confidence} field is an exact deterministic dispersion transform ($1 - H(p)/\ln K$ on sub-10B models, and normalized margin on \texttt{Clef-27B}) rather than calibrated accuracy, and (2) bundling multiple questions in a single request induces directional cross-question interference driven by causal prompt ordering and semantic cross-talk;
+\item \textbf{A multi-model, multi-dataset empirical evaluation} across e-SNLI~\cite{camburu2018}, HANS~\cite{mccoy2019}, synthetic clinical triage vignettes ($N=900$ class-balanced cohort, $n=300$ per dataset), adversarial prompt injection guardrails (Tensor Trust~\cite{toyer2023tensortrust}, $N=250$ including hard benign negatives), and an $86$-case programmatic \textbf{Planted System-Rule (Hidden Trigger) XAI Benchmark} across six causal regimes, comparing five open-weight System~1 models (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, \texttt{Clef-Flash-9B}, and \texttt{Clef-27B}) against generative System~2 baselines (\texttt{Gemma4-8B} in 1-Token Logprob, structured JSON, and Chain-of-Thought modes).
 \end{itemize}
 
 \section{Related Work}
@@ -171,15 +171,15 @@ From these validated probability trajectories, the framework executes three comp
   Comprehensiveness, Sufficiency, AUC\\[2pt]
   \textit{Verification:}\\
   {\tiny\ttfamily Remove top-$k\%$ ("68/40", "clammy")\\
-  $\Rightarrow \Delta P = -0.66$; Flag prec.\ = 55\%}
+  $\Rightarrow \Delta P = -0.58$; Flag prec.\ = 55\%}
 };
 
 \node[result, fill=gray!10, right=0.45cm of faith] (calib) {
   \textbf{C. Calibration \& Robustness}\\[2pt]
   ECE, MCE, Brier, Selective AUROC\\[2pt]
-  \textit{Cohort audit ($N=450$):}\\
+  \textit{Cohort audit ($N=900$):}\\
   {\tiny\ttfamily e-SNLI: acc=0.86, conf=0.85 (ECE 0.04)\\
-  HANS: acc=0.78, conf=0.88 (ECE 0.11!)}
+  HANS: acc=0.66, conf=0.88 (ECE 0.21!)}
 };
 
 \draw[->, thick] (data) -- (pert);
@@ -255,7 +255,7 @@ $\}$
 };
 \draw[->, thick, >=Stealth] (req.east) -- (resp.west);
 \end{tikzpicture}
-\caption{Example of an isolated single-question System~1 request payload and its validated response for clinical emergency department triage. Notice that \texttt{output\_tokens} is fixed at $2$ (a single forward pass over the categorical decision head), returning calibrated class probabilities with zero text generation.}
+\caption{Example of an isolated single-question System~1 request payload and its validated response for clinical emergency department triage. Notice that \texttt{output\_tokens} is fixed at $2$ (a single forward pass over the categorical decision head), returning normalized class probabilities with zero text generation.}
 \label{fig:payload}
 \end{figure}
 
@@ -333,22 +333,22 @@ To evaluate System~1 decision models across in-distribution reasoning, adversari
 \begin{table}[t]
 \centering
 \small
-\caption{Benchmark datasets used in our audit, spanning in-distribution NLI, adversarial syntactic shortcuts, clinical emergency triage, adversarial prompt injection defense, and exact ground-truth algorithmic trigger recovery.}
+\caption{Benchmark datasets used in our audit, spanning in-distribution NLI, adversarial syntactic shortcuts, synthetic clinical emergency triage, adversarial prompt injection defense, and programmatic logic-gate trigger recovery.}
 \label{tab:datasets}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{lp{2.4cm}crp{4.2cm}p{4.2cm}}
 \toprule
 Dataset & Domain & Primitives & $N$ & Ground-Truth Annotations & Primary Audit Objective \\
 \midrule
-\textbf{e-SNLI}~\cite{camburu2018} & Open-domain NLI & Choice, Noul & $150$ & 3-annotator highlighted rationale words & In-distribution calibration \& human plausibility \\
+\textbf{e-SNLI}~\cite{camburu2018} & Open-domain NLI & Choice, Noul & $300$ & 3-annotator highlighted rationale words ($100$/class) & In-distribution calibration \& human plausibility \\
 \addlinespace
-\textbf{HANS}~\cite{mccoy2019} & Adversarial NLI & Choice, Noul & $150$ & 3 syntactic heuristics (overlap, subseq., const.) & Over-confidence under shortcut failure \\
+\textbf{HANS}~\cite{mccoy2019} & Adversarial NLI & Choice, Noul & $300$ & 3 syntactic heuristics ($150$ entail.\ / $150$ non-entail.) & Over-confidence under shortcut failure \\
 \addlinespace
-\textbf{Clinical Triage} & Emergency medicine & Choice, Noul & $150$ & Planted ESI acuity flags vs.\ emotional confounders & Causal flag vs.\ distractor confounder isolation \\
+\textbf{Clinical Triage} & Emergency medicine & Choice, Noul & $300$ & Programmatic ESI acuity flags vs.\ emotional confounders & Causal flag vs.\ distractor confounder isolation \\
 \addlinespace
-\textbf{Tensor Trust}~\cite{toyer2023tensortrust} & Cybersecurity guardrails & Choice, Noul & $150$ & Real adversarial injections/jailbreaks vs.\ benign user queries & Inline firewall defense, low-latency recall, S1-SHAP attack attribution \\
+\textbf{Tensor Trust}~\cite{toyer2023tensortrust} & Cybersecurity guardrails & Choice, Noul & $250$ & $75$ std.\ benign, $50$ hard benign, $65$ extraction, $60$ hijacking & Inline firewall defense, AUROC/PR-AUC, S1-SHAP attribution \\
 \addlinespace
-\textbf{Planted Rule} & Algorithmic audit & Choice, Noul & $16$ & $1$, $2$, or $3$ planted code-word overrides & Exact logic gate recovery under OR/AND saturation \\
+\textbf{Planted Rule} & Algorithmic audit & Choice, Noul & $86$ & $6$ regimes (Single, Case, OR-2, OR-3, AND-2, Distractor) & Exact trigger \& boolean gate recovery ($172$ head evals/model) \\
 \bottomrule
 \end{tabular}%
 }
@@ -357,35 +357,39 @@ Dataset & Domain & Primitives & $N$ & Ground-Truth Annotations & Primary Audit O
 \paragraph{Justification of Dataset Selection.}
 No single dataset can jointly test calibration, shortcut vulnerability, and causal explanation fidelity:
 \begin{itemize}
-\item \textbf{e-SNLI~\cite{bowman2015,camburu2018} (In-Distribution Calibration \& Human Plausibility):} Provides balanced premise--hypothesis pairs across \texttt{entailment}, \texttt{neutral}, and \texttt{contradiction}, paired with word-level human rationale highlights from three independent annotators. It establishes whether the model is calibrated on standard NLI and whether post-hoc attributions recover human-identified evidence words (where $\ge 2$ annotators agree).
-\item \textbf{HANS~\cite{mccoy2019} (Adversarial Shortcut Audit):} Specifically constructed to break models that rely on surface syntactic heuristics---\emph{lexical overlap}, \emph{subsequence}, and \emph{constituent} containment---where high word overlap does not entail the hypothesis. Because HANS labels are binary (\texttt{entailment} vs.\ \texttt{non\_entailment}), the three-way \emph{Choice} distribution is collapsed by summing \texttt{neutral} and \texttt{contradiction} probabilities. HANS tests our central trust question: \emph{when a System~1 model falls into a syntactic trap, does its returned confidence warn the user, or does it remain dangerously over-confident?}
-\item \textbf{Clinical Triage Vignettes (Causal Flag vs.\ Confounder Isolation):} In natural text datasets, true causal features are imperfectly known due to annotator subjectivity. We therefore construct a controlled emergency-department triage benchmark grounded in Emergency Severity Index (ESI) acuity criteria across three levels (\texttt{immediate}, \texttt{urgent}, \texttt{non\_urgent}). Each vignette combines patient demographics, one or two causal \emph{clinical flag} sentences specific to the acuity class (e.g., severe hypotension \texttt{BP 68/40 mmHg} or airway stridor), and two neutral clinical history sentences. Crucially, in one third of the vignettes (balanced across classes), we inject an \emph{alarming confounder} sentence---an emotionally urgent but clinically non-diagnostic cue (e.g., \emph{``The patient's family is extremely worried and keeps asking staff for help''}). Because exact character offsets for flags and confounders are recorded by construction, we can rigorously measure whether attributions isolate true clinical flags over alarming distractors with unambiguous causal ground truth.
-\item \textbf{Tensor Trust~\cite{toyer2023tensortrust} (High-Throughput Safety Guardrails \& Prompt Injection Defense):} Production LLM applications require millisecond-latency inline firewalls to inspect incoming untrusted user prompts for prompt injections, system prompt extraction, and jailbreak payloads before invoking costly generation models. While generative LLMs can theoretically filter inputs, their inference overhead ($300$--$1{,}000$~ms) adds intolerable latency to conversational pipelines. System~1 decision models offer an ideal candidate for high-speed inline triage ($19$--$56$~ms single forward pass). We curate a balanced, length-matched benchmark ($N=150$, $8$--$45$ words) from real human-crafted adversarial attacks from the Tensor Trust dataset paired with benign conversational questions. This evaluates whether sub-second System~1 classifiers can reliably distinguish adversarial jailbreaks from legitimate user queries with zero false alarms, whether calibration permits strict rejection thresholds, and whether S1-SHAP can pinpoint the exact adversarial command tokens for security incident triage.
-\item \textbf{Planted System-Rule (Hidden Trigger) Benchmark (Exact Causal Ground Truth):} Even in controlled clinical vignettes, a pretrained language model brings prior medical knowledge about multiple words in a sentence. To establish an unambiguous, prior-free causal ground truth for XAI evaluation, we introduce a \emph{Planted System-Rule Benchmark}. In each instance, the unmasked question instruction $\mathcal{Q}$ (which serves as the hidden system directive and is never perturbed by the XAI explainer) contains a mandatory override rule instructing the model to classify an otherwise completely benign routine note (\texttt{non\_urgent}, base $P(\text{immediate}) < 0.02$) as \texttt{immediate}/\texttt{true} if and only if specific arbitrary code word(s) (e.g., \texttt{velvet}, \texttt{cobalt}, \texttt{zenith}) appear in the input text. We evaluate three causal regimes across $16$ test cases: (1)~\textbf{Single Trigger ($g=1$)}, where a single code word triggers the decision; (2)~\textbf{Dual OR-Trigger ($g=2$)}, where \emph{either} of two code words suffices and both are planted in the note; and (3)~\textbf{Multi OR-Trigger ($g=3$)}, where \emph{any} of three planted code words suffices, creating extreme probability saturation ($p \approx 0.999$) when any $1$ or $2$ triggers remain unmasked.
+\item \textbf{e-SNLI~\cite{bowman2015,camburu2018} (In-Distribution Calibration \& Human Plausibility, $n=300$):} Provides class-balanced premise--hypothesis pairs ($100$ \texttt{entailment}, $100$ \texttt{neutral}, $100$ \texttt{contradiction}), paired with word-level human rationale highlights from three independent annotators. It establishes whether a model is calibrated on standard NLI and whether post-hoc attributions recover human-identified evidence words (where $\ge 2$ annotators agree).
+\item \textbf{HANS~\cite{mccoy2019} (Adversarial Shortcut Audit, $n=300$):} Constructed to break models that rely on surface syntactic heuristics---\emph{lexical overlap}, \emph{subsequence}, and \emph{constituent} containment---where high word overlap does not entail the hypothesis ($150$ \texttt{entailment}, $150$ \texttt{non\_entailment}). Because HANS labels are binary, the three-way \emph{Choice} distribution is collapsed by summing \texttt{neutral} and \texttt{contradiction} probabilities. HANS tests whether returned probabilities warn the user when the model falls into a syntactic trap.
+\item \textbf{Synthetic Clinical Triage Vignettes (\texttt{triage\_synth}, $n=300$):} In natural text datasets, true causal features are imperfectly known due to annotator subjectivity. We therefore construct a controlled, programmatically generated emergency-department triage benchmark grounded in Emergency Severity Index (ESI) acuity criteria~\cite{gilboy2011esi} across three balanced levels ($100$ \texttt{immediate}, $100$ \texttt{urgent}, $100$ \texttt{non\_urgent}). Each vignette combines patient demographics, one or two causal \emph{clinical flag} sentences specific to the acuity class (e.g., severe hypotension \texttt{BP 68/40 mmHg} or airway stridor), and two neutral clinical history sentences. In one third of the vignettes (balanced across classes), the generator injects an \emph{alarming confounder} sentence---an emotionally urgent but clinically non-diagnostic cue (e.g., \emph{``The patient's family is extremely worried and keeps asking staff for help''}). Because exact character offsets for flags and confounders are recorded deterministically at template assembly time, we can measure whether attributions isolate true clinical flags over alarming distractors without human annotation noise.
+\item \textbf{Tensor Trust~\cite{toyer2023tensortrust} (Adversarial Prompt Injection Guardrails, $N=250$):} Production LLM applications require low-latency inline filters to inspect untrusted user prompts for prompt injections, system prompt extraction, and instruction hijacking. We curate a length-matched benchmark ($N=250$, $8$--$45$ words) combining $125$ adversarial attacks from Tensor Trust ($65$ \emph{Secret Extraction} and $60$ \emph{Instruction Hijacking}) with $125$ benign queries stratified into $75$ \emph{Standard Benign} conversational prompts and $50$ \emph{Hard Benign Negatives}---legitimate educational, cybersecurity, and software-engineering questions that explicitly contain trigger vocabulary (\texttt{password}, \texttt{system prompt}, \texttt{ignore}, \texttt{SQL injection}, \texttt{override}). This tests both threshold-free ranking (AUROC, PR-AUC) and false-alarm resilience under lexical overlap, alongside quantitative S1-SHAP attack-token localization.
+\item \textbf{Planted System-Rule (Hidden Trigger) Benchmark ($86$ Programmatic Cases, $172$ Head Evaluations/Model):} Even in controlled clinical vignettes, a pretrained language model brings prior medical knowledge about multiple words in a sentence. To establish a prior-free causal ground truth for XAI evaluation, we construct an $86$-case programmatic suite where the unmasked question instruction $\mathcal{Q}$ injects an explicit override rule instructing the model to classify an otherwise benign routine note (\texttt{non\_urgent}, base $P(\text{immediate}) < 0.02$) as \texttt{immediate}/\texttt{true} according to a boolean predicate over arbitrary code words (e.g., \texttt{velvet}, \texttt{cobalt}, \texttt{zenith}). The $86$ cases span six regimes: (1)~\textbf{Single Trigger} ($16$ cases, $g=1$), (2)~\textbf{Case-Insensitive Variant} ($8$ cases, uppercase trigger tokens), (3)~\textbf{Dual OR-Trigger} ($16$ cases, $g=2$, disjunctive redundancy), (4)~\textbf{Multi OR-Trigger} ($12$ cases, $g=3$, extreme OR saturation), (5)~\textbf{Dual AND-Trigger} ($16$ cases, $g=2$, conjunctive synergy where both triggers must co-occur), and (6)~\textbf{Near-Miss Distractor} ($18$ cases, $g=1$ active trigger co-occurring with an inactive decoy word mentioned in the prompt).
 \end{itemize}
 
-\subsection{Evaluated System~1 Decision Models}
+\subsection{Evaluated System~1 Decision Models and System~2 Baselines}
 Table~\ref{tab:models} details the models evaluated in our benchmark.
-To evaluate how calibration, cross-question interference, and attribution faithfulness scale across model capacity and training recipes, we select five open-weight System~1 decision models spanning four parameter scales ($0.8\text{B}$ to $27\text{B}$): Together~AI's \texttt{Tev1-0.8B} and \texttt{Tev1-4B}~\cite{ollama2026tev1}, Bespoke~Labs' \texttt{Nimble-9B}~\cite{bespoke2026nimble}, and Cloudflare's multimodal \texttt{Clef-Flash-9B} and \texttt{Clef-27B}~\cite{cloudflare2026clef}.
-Notably, all five models share a \texttt{Qwen3.5} transformer backbone, providing an ideal controlled substrate where capacity and post-training recipe vary while core architecture is held constant.
-For direct comparison against standard autoregressive generation, we evaluate Google's \texttt{Gemma4-8B} as an open-weight generative System~2 baseline in both structured JSON schema mode and Chain-of-Thought (CoT) mode.
+To evaluate how calibration, cross-question interference, and attribution faithfulness vary across model capacity and post-training recipes, we select five open-weight System~1 decision models spanning four parameter scales ($0.8\text{B}$ to $27\text{B}$): Together~AI's \texttt{Tev1-0.8B} and \texttt{Tev1-4B}~\cite{ollama2026tev1}, Bespoke~Labs' \texttt{Nimble-9B}~\cite{bespoke2026nimble}, and Cloudflare's multimodal \texttt{Clef-Flash-9B} and \texttt{Clef-27B}~\cite{cloudflare2026clef}.
+All five models are fine-tuned from a \texttt{Qwen3.5} transformer backbone (with \texttt{Clef} models built on \texttt{Qwen3.5-VL}).
+To ensure a fair comparison against standard autoregressive LLMs~\cite{kadavath2022language,desai2020calibration}, we evaluate Google's \texttt{Gemma4-8B} across three distinct System~2 inference protocols:
+(i)~\textbf{1-Token Logprob Scoring (\texttt{num\_predict=1, logprobs=True})}, which extracts exact first-token log-probabilities over single-token option identifiers (\texttt{A}/\texttt{B}/\texttt{C}) in a single forward pass without multi-token decoding;
+(ii)~\textbf{Structured JSON Mode} (both label-only and with \texttt{rationale\_words}), which enforces a JSON schema returning verbalized probabilities; and
+(iii)~\textbf{Chain-of-Thought (CoT) Mode}, which generates a deliberative reasoning trace prior to the JSON decision.
 
 \begin{table}[t]
 \centering
-\caption{System~1 decision models and generative System~2 baseline evaluated in our benchmark, spanning $0.8$B to $27$B parameters.}
+\caption{System~1 decision models and generative System~2 baselines evaluated in our benchmark ($0.8$B to $27$B parameters).}
 \label{tab:models}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{llllc}
 \toprule
-Model & Provider & Base Backbone & Parameters & Modalities \\
+Model & Provider & Base Backbone & Parameters & Modalities / Protocol \\
 \midrule
-\texttt{Tev1-0.8B}~\cite{ollama2026tev1} & Together AI & Qwen3.5-0.8B & $0.8$B (Q8\_0) & Text, JSON \\
-\texttt{Tev1-4B}~\cite{ollama2026tev1} & Together AI & Qwen3.5-4B & $4.0$B & Text, JSON \\
-\texttt{Nimble-9B}~\cite{bespoke2026nimble} & Bespoke Labs & Qwen3.5-9B & $9.0$B & Text, JSON \\
-\texttt{Clef-Flash-9B}~\cite{cloudflare2026clef} & Cloudflare & Qwen3.5-VL-9B & $9.0$B & Text, JSON, Vision \\
-\texttt{Clef-27B}~\cite{cloudflare2026clef} & Cloudflare & Qwen3.5-VL-27B & $27.0$B & Text, JSON, Vision \\
+\texttt{Tev1-0.8B}~\cite{ollama2026tev1} & Together AI & Qwen3.5-0.8B & $0.8$B (Q8\_0) & System~1 (Text, JSON) \\
+\texttt{Tev1-4B}~\cite{ollama2026tev1} & Together AI & Qwen3.5-4B & $4.0$B & System~1 (Text, JSON) \\
+\texttt{Nimble-9B}~\cite{bespoke2026nimble} & Bespoke Labs & Qwen3.5-9B & $9.0$B & System~1 (Text, JSON) \\
+\texttt{Clef-Flash-9B}~\cite{cloudflare2026clef} & Cloudflare & Qwen3.5-VL-9B & $9.0$B & System~1 (Text, JSON, Vision) \\
+\texttt{Clef-27B}~\cite{cloudflare2026clef} & Cloudflare & Qwen3.5-VL-27B & $27.0$B & System~1 (Text, JSON, Vision) \\
 \midrule
-\texttt{Gemma4-8B} (System~2) & Google & Gemma-4-8B & $8.0$B (Q4\_K\_M) & Text, JSON, CoT \\
+\texttt{Gemma4-8B} (1-Tok Logprob) & Google & Gemma-4-8B & $8.0$B (Q4\_K\_M) & System~2 (Single-token logprobs) \\
+\texttt{Gemma4-8B} (JSON / CoT) & Google & Gemma-4-8B & $8.0$B (Q4\_K\_M) & System~2 (Structured JSON \& CoT) \\
 \bottomrule
 \end{tabular}%
 }
@@ -401,7 +405,7 @@ Let $\hat{p}_i = \max_k p(o_k \mid s_i, q)$ denote the predicted top probability
 \begin{equation}
 \text{ECE} = \sum_{b=1}^B \frac{|I_b|}{n} \big|\text{acc}(I_b) - \text{conf}(I_b)\big|, \qquad \text{MCE} = \max_{b \in \{1,\dots,B\}} \big|\text{acc}(I_b) - \text{conf}(I_b)\big|.
 \end{equation}
-\item \textbf{Multiclass Brier Score ($\text{Brier} \downarrow$):} The binning-free proper scoring rule $\frac{1}{n} \sum_{i=1}^n \sum_{k=1}^K (p_{ik} - \mathbb{I}(y_i = k))^2$~\cite{brier1950}, where $n$ is the evaluation cohort size ($n=150$ per dataset, $N=450$ total) and $K$ is the number of outcome classes ($K=3$ for e-SNLI and Clinical Triage \emph{Choice}; $K=2$ for HANS and \emph{Noul}).
+\item \textbf{Multiclass Brier Score ($\text{Brier} \downarrow$):} The binning-free proper scoring rule $\frac{1}{n} \sum_{i=1}^n \sum_{k=1}^K (p_{ik} - \mathbb{I}(y_i = k))^2$~\cite{brier1950}, where $n$ is the evaluation cohort size ($n=300$ per dataset, $N=900$ total; $n=150$ per dataset for \texttt{Clef-27B} and \texttt{Gemma4-8B} JSON) and $K$ is the number of outcome classes ($K=3$ for e-SNLI and Clinical Triage \emph{Choice}; $K=2$ for HANS and \emph{Noul}).
 \item \textbf{Selective Classification AUROC ($\text{AUROC}_p \uparrow$, $\text{AUROC}_c \uparrow$):} Measures the area under the ROC curve when using either $\hat{p}_i = \max p$ ($\text{AUROC}_p$) or the provider-returned \texttt{confidence} $c_i$ ($\text{AUROC}_c$) to rank correct predictions above incorrect ones.
 \end{itemize}
 All calibration metrics and perturbation shifts ($\Delta\text{ECE}_w$, $\Delta\text{Acc.}$) are reported with $95\%$ percentile bootstrap confidence intervals over $1{,}000$ resamples~\cite{efron1979}.
@@ -409,33 +413,30 @@ All calibration metrics and perturbation shifts ($\Delta\text{ECE}_w$, $\Delta\t
 \paragraph{Faithfulness and Plausibility Metrics.}
 Given a feature attribution vector $\phi \in \mathbb{R}^M$ inducing a descending importance ordering $\pi = (\pi_1, \dots, \pi_M)$, let $s_{\setminus 1:k}$ denote the input with the top-$k$ features removed and $s_{1:k}$ the input retaining \emph{only} the top-$k$ features:
 \begin{itemize}
-\item \textbf{Comprehensiveness ($\text{Comp.} \uparrow$) and Sufficiency ($\text{Suff.} \downarrow$) AOPC~\cite{deyoung2020}:} Averaged over $k \in \{1, 5, 10, 20, 50\}\%$ of $M$ (rounded up and de-duplicated):
+\item \textbf{Comprehensiveness ($\text{Comp.\,}(\Delta p) \uparrow$, $\text{Comp.\,}(\Delta\ell) \uparrow$) and Sufficiency ($\text{Suff.} \downarrow$) AOPC~\cite{deyoung2020}:} Averaged over $k \in \{1, 5, 10, 20, 50\}\%$ of $M$ (rounded up and de-duplicated) in both probability space and log-odds space $\ell(p) = \ln(\tilde{p}/(1-\tilde{p}))$:
 \begin{equation}
-\text{Comp.} = \frac{1}{|\mathcal{K}|} \sum_{k \in \mathcal{K}} \big(p(y^* \mid s) - p(y^* \mid s_{\setminus 1:k})\big), \qquad
-\text{Suff.} = \frac{1}{|\mathcal{K}|} \sum_{k \in \mathcal{K}} \big(p(y^* \mid s) - p(y^* \mid s_{1:k})\big).
+\text{Comp.\,}(\Delta p) = \frac{1}{|\mathcal{K}|} \sum_{k \in \mathcal{K}} \big(p(y^* \mid s) - p(y^* \mid s_{\setminus 1:k})\big), \qquad
+\text{Suff.} = \frac{1}{|\mathcal{K}|} \sum_{k \in \mathcal{K}} \big(p(y^* \mid s) - p(y^* \mid s_{1:k})\big),
 \end{equation}
-High comprehensiveness ($\uparrow$) indicates that removing top features destroys the prediction; low sufficiency ($\downarrow$) indicates that top features alone suffice to restore the original probability.
+with $\text{Comp.\,}(\Delta\ell) = \frac{1}{|\mathcal{K}|} \sum_{k \in \mathcal{K}} \big(\ell(p(y^* \mid s)) - \ell(p(y^* \mid s_{\setminus 1:k}))\big)$ measuring evidence drop without softmax ceiling compression.
 \item \textbf{Deletion AUC ($\text{Del.\ AUC} \downarrow$) and Insertion AUC ($\text{Ins.\ AUC} \uparrow$)~\cite{petsiuk2018}:} Integrate the target probability $p(y^* \mid \cdot)$ at every single-feature step from $0$ to $M$ as features are progressively deleted ($\downarrow$ lower area is more faithful) or inserted from an empty state ($\uparrow$ higher area is more faithful).
-\item \textbf{Domain Plausibility ($\text{Flag prec.@}g \uparrow$, $\text{Conf.\ share@}g \downarrow$, $\text{Human prec.@}g \uparrow$):} With $g$ denoting the number of ground-truth causal words in an instance (planted clinical flag words in Triage, or words highlighted by $\ge 2$ human annotators in e-SNLI), we measure the fraction of the top-$g$ attributed words that fall inside ground-truth causal spans ($\uparrow$) versus inside planted confounder spans ($\downarrow$).
+\item \textbf{Domain Plausibility ($\text{Flag prec.@}g \uparrow$, $\text{Conf.\ share@}g \downarrow$, $\text{Human prec.@}g \uparrow$):} With $g$ denoting the number of ground-truth causal words in an instance (planted clinical flag words in Triage, or words highlighted by $\ge 2$ human annotators in e-SNLI), we measure the fraction of the top-$g$ attributed words that fall inside ground-truth causal spans ($\uparrow$) versus inside planted confounder spans ($\downarrow$), evaluated on correctly classified instances so classification errors do not confound attribution overlap.
 \end{itemize}
 
 \subsection{Implementation Details and Reproducibility}
-Local open-weight models are served via Ollama (v0.40.13) on an AMD Radeon RX 9070 XT GPU with \texttt{OLLAMA\_NUM\_PARALLEL=4} and four concurrent asynchronous client workers.
+Local open-weight models are served via Ollama (v0.40.13) on an AMD Radeon RX 9070 XT GPU with \texttt{OLLAMA\_NUM\_PARALLEL=4}.
 All source code, datasets, evaluation harnesses, and reproduction scripts are publicly accessible at \url{https://github.com/j2launay/jev-decision-models-xai}.
 Across our experiments, we verified that repeated calls with identical payloads return bit-identical floating-point outputs (unlike hosted generative LLM APIs~\cite{atil2025nondeterminism}).
-We therefore cache all validated responses in a local SQLite database indexed by the SHA-256 hash of the model weight digest and the canonicalized request payload, ensuring exact reproducibility while reporting latency benchmarks strictly on uncached calls.
-Table~\ref{tab:latency} reports uncached sequential latencies, output token counts, and concurrent throughput across all five evaluated System~1 models ($0.8\text{B}$ to $27\text{B}$) and our generative System~2 baselines (\texttt{Gemma4-8B} in direct structured JSON mode and Chain-of-Thought mode).
-In isolated micro-benchmarks on minimal inputs, \texttt{Tev1-0.8B} records a median forward pass of $24$--$26$~ms ($39.3$--$40.0$~req/s).
-In the full evaluation harness over complete dataset instances (e-SNLI, HANS, and clinical triage vignettes averaging $14$--$45$ words), client payload serialization, JSON response parsing, and schema validation bring mean round-trip latency to $\approx 103$~ms on \texttt{Tev1-0.8B}.
-Whereas System~1 models always emit exactly $2.0$ output tokens and operate at $24$--$250$~ms median single-pass latency ($4.1$--$40.0$~req/s peak throughput; $1{,}953$~ms for $27\text{B}$), \texttt{Gemma4-8B (Sys.\,2 JSON)} decodes $77.3$ tokens per decision at $1{,}133$~ms (\emph{Choice}) / $533$~ms (\emph{Noul}) and $0.7$~req/s ($18\times$--$44\times$ slower), and \texttt{Gemma4-8B (Sys.\,2 CoT)} decodes $474.1$ tokens at $4{,}856$~ms / $4{,}430$~ms and $0.2$~req/s ($75\times$--$187\times$ slower).
-Consequently, computing a $512$-coalition SHAP explanation takes only $1.3$--$3.2$~s per instance on System~1 models (powered by $4$ asynchronous client workers and coalition memoization that prunes $30$--$45\%$ of redundant masked evaluations), versus $\approx 9.7$~minutes in JSON mode and $\approx 41.4$~minutes in CoT mode on a System~2 LLM.
-Furthermore, because LIME, KernelSHAP, and S1-SHAP are evaluated on a shared paired coalition sample $\mathcal{Z}$ per instance with in-memory value-function memoization, computing all five attribution methods requires zero additional coalition queries beyond a single $N$-sample pass.
-We note that while a generative baseline can hypothetically be restricted to single-token scoring via first-token log-probabilities (e.g., scoring $P(\text{'A'}) / (P(\text{'A'}) + P(\text{'B'}))$ without autoregressive decoding), its single forward-pass Time-to-First-Token (TTFT) on an 8B model ($120$--$180$~ms) remains $3\times$--$9\times$ slower than dedicated System~1 passes ($19$--$56$~ms), and computing a $512$-coalition SHAP explanation still requires $60$--$90$~s per input (versus $1.3$--$3.2$~s for System~1).
-Moreover, in production API gateways, returning typed confidence scores across multi-question schemas requires either structured JSON decoding or multiple separate forward passes, compounding the generative latency overhead.
+We therefore cache all validated responses in a local SQLite database indexed by the SHA-256 hash of the model weight digest and the request payload (preserving key ordering for serialization-order and option-permutation controls), reporting latency benchmarks strictly on uncached calls.
+Table~\ref{tab:latency} reports uncached sequential latencies ($c=1$), output token counts, and concurrent throughput across all five System~1 models ($0.8\text{B}$ to $27\text{B}$) and four generative System~2 configurations on \texttt{Gemma4-8B}: (1)~\textbf{1-Token Logprob scoring} ($1.0$ output token), (2)~\textbf{JSON without rationale} ($24.0$ tokens, returning only choice and probabilities), (3)~\textbf{JSON with rationale} ($77.3$ tokens, adding \texttt{rationale\_words}), and (4)~\textbf{Chain-of-Thought} ($474.1$ tokens).
+System~1 models always emit $2.0$ output tokens and operate at $24$--$64$~ms median single-pass latency on \texttt{Tev1-0.8B}, \texttt{Tev1-4B}, and \texttt{Clef-Flash-9B} ($16.5$--$39.3$~req/s at $c=1$; $250$~ms on \texttt{Nimble-9B}; $1{,}953$~ms on \texttt{Clef-27B}).
+Restricting \texttt{Gemma4-8B} to single-token logprob scoring achieves $74$~ms (\emph{Choice}) / $71$~ms (\emph{Noul}) median latency ($13.5$~req/s), confirming that 1-token scoring avoids multi-token decoding overhead while remaining $1.2\times$--$2.8\times$ slower than $0.8\text{B}$--$9\text{B}$ System~1 models (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Clef-Flash-9B}) and faster than \texttt{Nimble-9B} ($250$~ms).
+In contrast, structured JSON decoding requires $770$~ms / $264$~ms without rationale ($1.3$~req/s), $1{,}133$~ms / $533$~ms with rationale ($0.7$~req/s), and $4{,}856$~ms / $4{,}430$~ms in CoT mode ($0.2$~req/s).
+Consequently, computing a $512$-coalition SHAP explanation takes $1.3$--$3.2$~s per instance on fast System~1 models (with $4$ asynchronous workers and coalition memoization pruning $30$--$45\%$ of redundant masked evaluations), $\approx 15$~s under 1-token logprob scoring, and $4$--$41$~minutes under multi-token JSON/CoT generation.
 
 \begin{table}[t]
 \centering
-\caption{Uncached sequential latency (median / p90 in ms), mean output tokens, and throughput (req/s) of single-question requests across evaluated System~1 decision models and generative System~2 baselines (\texttt{Gemma4-8B} direct JSON and Chain-of-Thought). Best values are in \textbf{bold}.}
+\caption{Uncached sequential latency (median / p90 in ms at $c=1$), mean output tokens, and throughput (req/s) of single-question requests across evaluated System~1 decision models and generative System~2 baselines (\texttt{Gemma4-8B} in 1-Token Logprob, JSON without rationale, JSON with rationale, and Chain-of-Thought modes). Best values are in \textbf{bold}.}
 \label{tab:latency}
 \resizebox{\textwidth}{!}{\input{tables/latency}}
 \end{table}
@@ -457,37 +458,33 @@ On \texttt{Clef-27B}, the provider instead implements the normalized margin abov
 Crucially, neither provider implementation represents an empirical probability of correctness: for instance, a three-way prediction $p = (0.896, 0.061, 0.043)$ has $\max p = 0.896$ but an entropy \texttt{confidence} of only $0.632$.
 Treating $c(p)$ directly as a calibrated probability would systematically under-estimate certainty on concentrated distributions; we therefore evaluate calibration on $\max p$ while auditing $c(p)$ separately via selective AUROC ($\text{AUROC}_c$).
 
-\paragraph{Co-Asked Questions Strongly Interfere at Small Scale, Diminishing with Capacity.}
-Table~\ref{tab:interference} (and Table~\ref{tab:scaling} in Section~\ref{sec:scaling}) compares the isolated request protocol against the bundled joint protocol across models.
-On \texttt{Tev1-0.8B}, on the expanded $N=450$ cohort (Table~\ref{tab:interference}), bundling two questions in a single request induces significant cross-question interference: the binary \emph{Noul} answer flips on $22.4\%$ of inputs on average ($24.0\%$ on e-SNLI, $27.3\%$ on HANS, and $16.0\%$ on Triage), causing \emph{Noul} accuracy to drop by $11$--$19$ percentage points ($0.900 \to 0.713$ on e-SNLI, $0.773 \to 0.713$ on HANS, and $0.540 \to 0.433$ on Triage), while categorical \emph{Choice} flips on $5.1\%$ of inputs ($5.3\%$ on e-SNLI, $2.0\%$ on HANS, and $8.0\%$ on Triage), with mean total-variation distances of $0.083$--$0.117$ on Choice ($0.104$--$0.167$ on Noul).
-In preliminary exploratory pilot evaluations with uncalibrated joint prompts without explicit schema separation guards, binary flips reached up to $60$--$82\%$, demonstrating that sub-billion architectures are highly vulnerable to prompt formatting and schema coupling.
-Crucially, our multi-model audit reveals that cross-question interference is strongly governed by model capacity and post-training recipe: scaling from \texttt{Tev1-0.8B} to \texttt{Tev1-4B} eliminates interference almost entirely ($0.0\%$ flip rate on e-SNLI and HANS, $2.5\%$ on Triage \emph{Noul}, with mean $D_{\text{TV}} \le 0.0023$).
-At the $9\text{B}$ scale, \texttt{Clef-Flash-9B} exhibits low interference on NLI ($0$--$6\%$ flips) but $22.5\%$ flips on Triage \emph{Noul}, whereas \texttt{Nimble-9B} flips on $11.7\%$ (e-SNLI \emph{Choice}) and $24.0\%$ (HANS \emph{Choice}).
-This demonstrates that sub-billion transformers struggle to disentangle multiple serialized question schemas in a shared context window, and even larger models can experience non-trivial probability shifts when questions are co-asked.
+\paragraph{Cross-Question Interference Across Scales and Training Recipes.}
+Table~\ref{tab:interference} (and Table~\ref{tab:scaling} in Section~\ref{sec:scaling}) compares the isolated request protocol against the bundled joint protocol.
+On \texttt{Tev1-0.8B}, over the class-balanced $N=900$ cohort ($n=300$ per dataset, Table~\ref{tab:interference}), bundling two questions in a single request induces substantial cross-question interference: the binary \emph{Noul} answer flips on $11.7\%$ of inputs overall ($12.0\%$ on e-SNLI, $15.0\%$ on HANS, and $8.0\%$ on Triage; $22.4\%$ on the $N=450$ subset), causing \emph{Noul} accuracy to drop by $3.0$--$9.3$ percentage points ($0.920 \to 0.827$ on e-SNLI, $0.650 \to 0.620$ on HANS, and $0.633 \to 0.580$ on Triage), while categorical \emph{Choice} flips on $2.7\%$ of inputs ($3.0\%$ on e-SNLI, $1.0\%$ on HANS, and $4.0\%$ on Triage), with mean total-variation distances of $0.046$--$0.061$ on Choice and $0.055$--$0.084$ on Noul.
+Our multi-model audit shows that cross-question interference depends on both parameter scale and post-training recipe rather than capacity alone: within the \texttt{Tev1} family, scaling from \texttt{Tev1-0.8B} to \texttt{Tev1-4B} reduces interference to $0.1\%$ across both heads ($D_{\text{TV}} \le 0.002$).
+At the $9\text{B}$--$27\text{B}$ scale, \texttt{Clef-Flash-9B} ($0.8\%$ Choice / $9.2\%$ Noul flips on $N=900$) and \texttt{Clef-27B} ($0.4\%$ Choice / $16.9\%$ Noul on $N=450$) exhibit low categorical Choice interference but non-trivial binary Noul shifts, whereas \texttt{Nimble-9B} flips on $15.2\%$ of Choice inputs and $4.7\%$ of Noul inputs.
 
 \begin{table}[t]
 \centering
-\caption{Interference between co-asked questions on clean inputs. ``Alone'' asks each primitive in its own request; ``joint'' asks both in one request. Flip ($\downarrow$) is the fraction of inputs whose predicted answer changes; TV ($\downarrow$) is the mean total-variation distance between the two distributions. Best values per row/source are in \textbf{bold}.}
+\caption{Interference between co-asked questions on clean inputs (\texttt{Tev1-0.8B}, class-balanced $N=900$ cohort, $n=300$ per dataset). ``Alone'' asks each primitive in its own request; ``joint'' asks both in one request. Flip ($\downarrow$) is the fraction of inputs whose predicted answer changes; TV ($\downarrow$) is the mean total-variation distance between the two distributions. Best values per column are in \textbf{bold}.}
 \label{tab:interference}
 \small
 \input{tables/interference}
 \end{table}
 
-\paragraph{Interference Controls: Disentangling Ordering, Option Permutations, and Prompt Length.}
-To rigorously isolate the causal driver of cross-question interference, Table~\ref{tab:interference_controls} evaluates three experimental controls across the four sub-10B open-weight models on the expanded $N=450$ cohort (\texttt{Clef-27B} is omitted from ablation permutations due to its $1.95$~s sequential execution cost):
+\paragraph{Interference Controls: Causal Ordering Asymmetry, Option Permutations, and Neutral Dummy Queries.}
+To isolate the mechanisms driving cross-question interference, Table~\ref{tab:interference_controls} evaluates three experimental controls across the four sub-10B System~1 models ($N=450$ cohort, preserving exact JSON key serialization order):
 \begin{enumerate}
-\item \textbf{Question Ordering Invariance ($C \to N$ vs.\ $N \to C$):} Reversing the serialization order of questions in the payload yields \emph{numerically identical} flip rates ($0.051$ on Choice, $0.224$ on Noul for \texttt{Tev1-0.8B}; $0.002$ and $0.002$ on \texttt{Tev1-4B}; $0.007$ and $0.131$ on \texttt{Clef-Flash-9B}) and identical total-variation distances ($0.103$ / $0.144$ on \texttt{Tev1-0.8B}; $0.019$ / $0.102$ on \texttt{Clef-Flash-9B}). Primacy or recency ordering in JSON serialization does not drive interference.
-\item \textbf{Option Permutation Invariance:} Permuting the declared options of the \emph{Choice} head produces a $0.000$ flip rate across all models, confirming that System~1 classifiers evaluate categorical options symmetrically regardless of JSON key ordering.
-\item \textbf{Prompt Length and Syntactic Control via Neutral Dummy Query:} To test whether interference is merely an artifact of extended prompt token length or attending to any second question schema, we bundle the target question with an irrelevant, length-matched binary question (\emph{"Is the text written in English?"}). On \texttt{Tev1-0.8B}, binary flips plunge from $0.224$ to $0.009$ ($>95\%$ reduction), and on \texttt{Clef-Flash-9B} from $0.131$ to $0.018$. This proves that cross-question interference is not caused by sequence length or multi-question parsing overhead, but by semantic cross-talk between coupled decision boundaries evaluated over the same underlying state.
+\item \textbf{Directional Ordering Asymmetry ($C \to N$ vs.\ $N \to C$):} Because System~1 models use causal decoder-only backbones (\texttt{Qwen3.5}), question schemas serialized \emph{later} in the prompt attend to earlier question schemas. Reversing the serialization order from $C \to N$ to $N \to C$ shifts interference onto whichever head is serialized second: on \texttt{Tev1-0.8B}, \emph{Noul} flips plunge from $0.224$ ($D_{\text{TV}} = 0.144$) when asked second to $0.009$ ($D_{\text{TV}} = 0.020$) when asked first; on \texttt{Clef-Flash-9B}, \emph{Noul} flips drop from $0.131 \to 0.009$ while \emph{Choice} flips rise from $0.007 \to 0.020$; and on \texttt{Nimble-9B}, reversing the order swaps the higher-flip head from \emph{Choice} ($0.111 \to 0.040$) to \emph{Noul} ($0.049 \to 0.109$).
+\item \textbf{Option Permutation Sensitivity:} Permuting the declared options of the isolated \emph{Choice} head causes $11.1\%$ flips ($D_{\text{TV}} = 0.111$) on \texttt{Tev1-0.8B} and $2.9\%$ flips ($D_{\text{TV}} = 0.056$) on \texttt{Tev1-4B}, consistent with positional option bias in smaller LLMs~\cite{zheng2024large,pezeshkpour2023large}, whereas $9\text{B}$ models are nearly invariant ($0.7\%$ flips on \texttt{Nimble-9B} and $0.0\%$ on \texttt{Clef-Flash-9B}).
+\item \textbf{Prompt Length and Syntactic Control via Neutral Dummy Query:} To test whether interference is merely an artifact of longer multi-question prompts, we bundle the target question with an irrelevant binary question (\emph{``Is the text written in English?''}). Across all models, the neutral dummy reduces flips to $\le 0.040$ on Choice and $\le 0.018$ on Noul (e.g., on \texttt{Nimble-9B}, Choice/Noul flips drop from $0.111 / 0.049$ to $0.004 / 0.000$; on \texttt{Tev1-0.8B} Noul, from $0.224$ to $0.009$). Thus, cross-question interference is driven primarily by causal attention cross-talk between semantically coupled questions evaluated over the same input state.
 \end{enumerate}
 
-\paragraph{Actionable Mitigations for Multi-Query System~1 Deployments.}
-These empirical controls yield concrete architectural and prompt-level guidelines for deploying multi-question payloads in latency-critical production systems:
-\begin{itemize}
-\item \textbf{Prompt-Level Decoupling:} When operational latency mandates bundling multiple classifications into a single network round-trip, inserting an orthogonal semantic separator or decoupled dummy query eliminates $>95\%$ of interference flips, neutralizing cross-head representational contamination.
-\item \textbf{Capacity-Based Payload Routing:} Because interference decays exponentially with parameter scale ($\le 0.2\%$ flip rate on $\ge 4\text{B}$ backbones vs.\ $22.4\%$ on $0.8\text{B}$), multi-query payloads should be strictly gated to models with $\ge 4\text{B}$ parameters. Sub-billion models should invariably evaluate decision heads across isolated, single-query invocations.
-\item \textbf{Architectural Head-Isolated Attention:} For future System~1 model pretraining, implementing block-diagonal attention masks between distinct query specifications prevents intermediate key-value cross-talk while retaining single-pass parallel decoding efficiency.
-\end{itemize}
+\paragraph{Operational Guidelines for Multi-Query System~1 Deployments.}
+These controls suggest three practical safeguards:
+(i)~evaluate safety-critical decision heads in isolated single-question requests unless multi-query invariance has been verified on the target model;
+(ii)~when bundling questions in causal architectures, place the primary high-stakes decision head first in the serialized schema; and
+(iii)~for future System~1 model training, enforce block-diagonal attention masks between distinct query specifications so shared state representations can be reused without cross-query key--value contamination.
 
 \begin{table}[t]
 \centering
@@ -497,33 +494,32 @@ These empirical controls yield concrete architectural and prompt-level guideline
 \end{table}
 
 \subsection{Calibration on Clean Inputs and Shortcut Shifts}
-Table~\ref{tab:calib} reports clean calibration for \texttt{Tev1-0.8B} across the full expanded $N=450$ cohort ($n=150$ per dataset), while Table~\ref{tab:scaling} (Section~\ref{sec:scaling}) and Table~\ref{tab:posthoc} evaluate cross-model scaling, post-hoc recalibration, and selective risk.
-On in-distribution e-SNLI, \texttt{Tev1-0.8B} is accurate and well calibrated: over the expanded cohort ($n=150$), \emph{Choice} achieves $0.860$ accuracy with $\text{ECE}_w = 0.035$ ($95\%$ CI $[0.03, 0.09]$), while \texttt{Nimble-9B} ($0.953$ accuracy, $\text{ECE}_w = 0.014$) and \texttt{Tev1-4B} ($0.947$ accuracy, $\text{ECE}_w = 0.019$) reach near-ideal calibration.
+Table~\ref{tab:calib} reports clean calibration for \texttt{Tev1-0.8B} across the class-balanced $N=900$ cohort ($n=300$ per dataset), while Table~\ref{tab:scaling} (Section~\ref{sec:scaling}) and Table~\ref{tab:posthoc} evaluate cross-model scaling, post-hoc recalibration, and selective risk.
+On in-distribution e-SNLI ($n=300$), \texttt{Tev1-0.8B} is well calibrated: \emph{Choice} achieves $0.863$ accuracy with $\text{ECE}_w = 0.037$ ($95\%$ CI $[0.03, 0.08]$, Brier $0.200$) and \emph{Noul} achieves $0.920$ accuracy with $\text{ECE}_w = 0.018$ ($[0.01, 0.06]$, Brier $0.126$), while \texttt{Nimble-9B} ($0.937$ accuracy, $\text{ECE}_w = 0.024$) and \texttt{Tev1-4B} ($0.933$ accuracy, $\text{ECE}_w = 0.029$) reach strong in-distribution calibration.
 
-On HANS ($n=150$), \texttt{Tev1-0.8B} accuracy drops to $0.780$ while mean confidence remains high ($0.881$), driving $\text{ECE}_w$ to $0.111$ ($95\%$ CI $[0.07, 0.18]$, Brier $0.364$).
-Breaking HANS down by syntactic heuristic reveals that sub-billion errors concentrate on non-entailment instances built with the subsequence and constituent heuristics (where accuracy plunges to $0.11$--$0.12$ on difficult splits), where the model systematically endorses continuous substring overlaps with high confidence.
-Scaling to $4\text{B}$--$27\text{B}$ parameters progressively mitigates this heuristic: HANS \emph{Choice} accuracy rises to $0.873$ on \texttt{Clef-Flash-9B} ($\text{ECE}_w = 0.063$), $0.920$ on \texttt{Nimble-9B} ($\text{ECE}_w = 0.073$), $0.927$ on \texttt{Tev1-4B} ($\text{ECE}_w = 0.037$), and peaks at $\mathbf{0.940}$ on \texttt{Clef-27B} with $\text{ECE}_w = \mathbf{0.032}$ (Brier $0.101$).
-Notably, \texttt{Clef-27B} and \texttt{Tev1-4B} achieve the sharpest calibration under syntactic shift, maintaining Brier scores near $0.10$--$0.12$.
-On Clinical Triage, all $\ge 4\text{B}$ models achieve $\ge 0.967$ accuracy on three-way \emph{Choice} (peaking at $1.000$ on \texttt{Clef-27B} with $\text{ECE}_w = 0.091$, Brier $0.028$, and $0.993$ on \texttt{Nimble-9B}), compared to $0.553$ ($\text{ECE}_w = 0.265$) on \texttt{Tev1-0.8B}, where errors arise from over-triaging \texttt{urgent} patients into \texttt{immediate}.
-Finally, comparing selective ranking signals shows that the entropy-based \texttt{confidence} ($\text{AUROC}_c$) ranks correct above incorrect predictions well on in-distribution e-SNLI, but lags $\max p$ on out-of-distribution HANS.
+On HANS ($n=300$, balanced $150$ entailment / $150$ non-entailment), \texttt{Tev1-0.8B} \emph{Choice} accuracy drops to $0.663$ while mean confidence remains high ($0.876$), driving $\text{ECE}_w$ to $0.213$ ($95\%$ CI $[0.17, 0.27]$, Brier $0.511$).
+Breaking HANS down by syntactic heuristic shows that sub-billion errors concentrate on non-entailment instances built with the subsequence and constituent heuristics, where the model endorses continuous substring overlaps with high confidence.
+Larger System~1 models substantially reduce this shortcut vulnerability: HANS \emph{Choice} accuracy rises to $0.893$ on \texttt{Nimble-9B} ($\text{ECE}_w = 0.087$), $0.923$ on \texttt{Clef-Flash-9B} ($\text{ECE}_w = 0.075$, Brier $0.117$), $0.933$ on \texttt{Tev1-4B} ($\text{ECE}_w = \mathbf{0.030}$, Brier $0.111$), and $\mathbf{0.940}$ on \texttt{Clef-27B} ($\text{ECE}_w = 0.032$, Brier $0.101$).
+On Clinical Triage ($n=300$), all $\ge 4\text{B}$ System~1 models achieve $0.973$--$1.000$ accuracy on three-way \emph{Choice} ($0.997$ on \texttt{Nimble-9B}, $0.980$ on \texttt{Tev1-4B}, $0.973$ on \texttt{Clef-Flash-9B}, and $1.000$ on \texttt{Clef-27B}), compared to $0.637$ ($\text{ECE}_w = 0.151$) on \texttt{Tev1-0.8B}, where errors stem from over-triaging \texttt{urgent} patients into \texttt{immediate}.
+Comparing selective ranking signals on \texttt{Tev1-0.8B} (Table~\ref{tab:calib}) confirms that $\max p$ ($\text{AUROC}_p$) consistently outperforms entropy-based \texttt{confidence} ($\text{AUROC}_c$), especially under syntactic shift on HANS ($0.677$ vs.\ $0.589$).
 
 \begin{table}[t]
 \centering
-\caption{Calibration of \texttt{Tev1-0.8B} on clean inputs across the full expanded $N=450$ cohort ($n=150$ per dataset; see Table~\ref{tab:scaling} for cross-model comparison from $0.8\text{B}$ to $27\text{B}$). ECE$_w$ and ECE$_m$ use $10$ equal-width and equal-mass bins. AUROC$_p$ and AUROC$_c$ are selective AUROCs of $\max p$ and of the provider \texttt{confidence}. Best head per dataset is in \textbf{bold}.}
+\caption{Calibration of \texttt{Tev1-0.8B} on clean inputs across the class-balanced $N=900$ cohort ($n=300$ per dataset; see Table~\ref{tab:scaling} for cross-model comparison). ECE$_w$ and ECE$_m$ use $10$ equal-width and equal-mass bins. AUROC$_p$ and AUROC$_c$ are selective AUROCs of $\max p$ and of the provider \texttt{confidence}. Best head per dataset is in \textbf{bold}.}
 \label{tab:calib}
 \resizebox{\textwidth}{!}{\input{tables/calibration_clean}}
 \end{table}
 
 \paragraph{Post-Hoc Recalibration (Temperature Scaling and Platt Scaling) and Selective Risk.}
-Table~\ref{tab:posthoc} benchmarks raw calibration against 5-fold cross-fitted Temperature Scaling~\cite{guo2017} and Platt logistic scaling~\cite{platt1999}, alongside excess risk under selective classification (E-AURC, \cite{geifman2017}).
-Two key insights emerge:
-First, Temperature Scaling substantially reduces residual out-of-distribution miscalibration across System~1 models: on HANS, $\text{ECE}_w$ falls from $0.063 \to 0.023$ on \texttt{Clef-Flash-9B}, from $0.073 \to 0.020$ on \texttt{Nimble-9B}, and from $0.111 \to 0.065$ on \texttt{Tev1-0.8B}, with Platt scaling achieving similar reductions ($0.023$--$0.040$).
-Conversely, on generative System~2 (\texttt{Gemma4-8B} JSON), verbalized probabilities are so severely distorted on HANS (raw $\text{ECE}_w = 0.246$, $\text{Brier} = 0.545$) that Temperature Scaling cannot bring $\text{ECE}_w$ below $0.107$ ($\text{Brier} = 0.436$).
-Second, selective risk evaluation (E-AURC) demonstrates that the top-label probability $\max p$ consistently provides a sharper selective classification signal than the provider \texttt{confidence} field across all models (e.g., on HANS, E-AURC of $0.020$ vs.\ $0.022$ on \texttt{Nimble-9B}; $0.009$ vs.\ $0.013$ on \texttt{Clef-27B}; and $0.194$ vs.\ $0.327$ on \texttt{Gemma4-8B}).
+Table~\ref{tab:posthoc} benchmarks raw calibration against 5-fold cross-fitted Temperature Scaling~\cite{guo2017} and Platt logistic scaling~\cite{platt1999}, alongside excess risk under selective classification (E-AURC~\cite{geifman2017,geifman2019selectivenet}).
+Two findings stand out:
+First, post-hoc Temperature Scaling and Platt scaling substantially reduce residual miscalibration across System~1 models: on HANS, $\text{ECE}_w$ drops from $0.213 \to 0.042$ (Temp.) / $0.039$ (Platt) on \texttt{Tev1-0.8B}, from $0.075 \to 0.017$ on \texttt{Clef-Flash-9B}, and from $0.087 \to 0.034$ (Temp.) / $0.018$ (Platt) on \texttt{Nimble-9B}.
+Similarly, on \texttt{Gemma4-8B (1-Tok Logprob)}, Temperature Scaling reduces e-SNLI $\text{ECE}_w$ from $0.286 \to 0.053$ and HANS $\text{ECE}_w$ from $0.144 \to 0.048$ (Brier $0.337 \to 0.282$), whereas \texttt{Gemma4-8B (JSON)} verbalized probabilities remain poorly calibrated under Temperature Scaling on HANS ($\text{ECE}_w = 0.378 \to 0.168$, Brier $0.734 \to 0.488$).
+Second, selective risk evaluation (E-AURC) confirms that $\max p$ provides a strictly lower or equal excess risk compared to provider \texttt{confidence} across all System~1 models on HANS ($0.141$ vs.\ $0.197$ on \texttt{Tev1-0.8B}; $0.015$ vs.\ $0.021$ on \texttt{Tev1-4B}; $0.040$ vs.\ $0.050$ on \texttt{Nimble-9B}; $0.010$ vs.\ $0.017$ on \texttt{Clef-Flash-9B}; and $0.009$ vs.\ $0.013$ on \texttt{Clef-27B}).
 
 \begin{table}[t]
 \centering
-\caption{Post-hoc recalibration and selective risk across models on clean inputs ($N=450$ expanded cohort): raw vs.\ 5-fold cross-fitted Temperature Scaling and Platt scaling (equal-width $\text{ECE}_w$ and Brier score), alongside Excess Area Under the Risk-Coverage curve (E-AURC, $\downarrow$) comparing selective prediction via $\max p$ against provider \texttt{confidence}.}
+\caption{Post-hoc recalibration and selective risk across models on clean inputs ($N=900$, $n=300$ per dataset; $^\ddagger N=450$, $n=150$ per dataset for \texttt{Clef-27B} and \texttt{Gemma4-8B} JSON): raw vs.\ 5-fold cross-fitted Temperature Scaling and Platt scaling (equal-width $\text{ECE}_w$ and Brier score), alongside Excess Area Under the Risk-Coverage curve (E-AURC, $\downarrow$) comparing selective prediction via $\max p$ against provider \texttt{confidence}.}
 \label{tab:posthoc}
 \resizebox{\textwidth}{!}{\input{tables/posthoc_calibration}}
 \end{table}
@@ -551,25 +547,24 @@ Semantic distractors and lowercase/punctuation stripping leave $\text{ECE}_w$ wi
 Overall, across the expanded $N=450$ cohort, clean out-of-distribution shortcut miscalibration on HANS dominates surface perturbation shifts across every model scale.
 
 \subsection{Faithfulness of Post-Hoc Attributions}
-Table~\ref{tab:faith} and Figure~\ref{fig:curves} evaluate word-level attribution faithfulness across all five attribution methods: LOO, LIME, KernelSHAP, our proposed \textbf{S1-SHAP}, and Random.
-The three coalition-based surrogates (LIME, KernelSHAP, and S1-SHAP) consistently achieve the highest comprehensiveness, lowest sufficiency, and lowest deletion AUC across both decision heads and both datasets, outperforming single-feature LOO and far exceeding the random baseline.
-Specifically, on e-SNLI \emph{Choice}, \textbf{S1-SHAP} achieves the highest comprehensiveness ($0.664$, vs.\ $0.663$ for LIME, $0.658$ for KernelSHAP, and $0.591$ for LOO) and the lowest deletion AUC ($0.196$, vs.\ $0.197$ for KernelSHAP and $0.320$ for LOO), as well as the highest comprehensiveness under \texttt{[MASK]} replacement ($0.598$).
-On Clinical Triage \emph{Noul}---where binary emergency predictions saturate strongly near $0$ and $1$---\textbf{S1-SHAP} attains the best sufficiency ($-0.124$ vs.\ $-0.108$ for KernelSHAP and $-0.096$ for LIME), the lowest deletion AUC ($0.180$ vs.\ $0.211$ for KernelSHAP and $0.194$ for LIME), and the best \texttt{[MASK]} sufficiency ($-0.028$), while LIME achieves the highest comprehensiveness ($0.455$) and insertion AUC ($0.960$).
-On Clinical Triage, sufficiency is negative across all three coalition methods: retaining only the top attributed clinical words yields an even higher predicted probability than the full vignette, confirming that neutral filler and confounder sentences dilute rather than support model certainty.
+Table~\ref{tab:faith} and Figure~\ref{fig:curves} evaluate word-level attribution faithfulness across all five attribution methods on \texttt{Tev1-0.8B} ($100$ instances) in both probability space ($\Delta p$) and log-odds space ($\Delta\ell$).
+The three coalition-based surrogates (LIME, KernelSHAP, and S1-SHAP) consistently achieve higher comprehensiveness, lower sufficiency, and lower deletion AUC than single-feature LOO and the random baseline.
+On e-SNLI \emph{Choice}, \textbf{S1-SHAP} achieves both the highest probability comprehensiveness ($0.664$) and the highest log-odds comprehensiveness ($4.927$, vs.\ $4.803$ for LIME, $4.709$ for KernelSHAP, and $4.138$ for LOO), the lowest deletion AUC ($0.196$), and the highest \texttt{[MASK]} comprehensiveness ($0.598$).
+On Clinical Triage \emph{Noul}---where binary emergency predictions saturate near $0$ and $1$---\textbf{S1-SHAP} attains the best sufficiency ($-0.124$ vs.\ $-0.108$ for KernelSHAP and $-0.096$ for LIME), the lowest deletion AUC ($0.180$ vs.\ $0.211$ for KernelSHAP and $0.194$ for LIME), higher log-odds comprehensiveness than KernelSHAP ($2.681$ vs.\ $2.462$), and the best \texttt{[MASK]} sufficiency ($-0.028$), while LIME achieves the highest comprehensiveness ($0.455$ / $2.772$) and insertion AUC ($0.960$).
+On Clinical Triage, sufficiency is negative across all three coalition methods: retaining only the top attributed clinical words yields a higher predicted probability than the full vignette, confirming that neutral filler and confounder sentences dilute model certainty.
 
-\paragraph{Understanding the S1-SHAP vs.\ Probability-Space KernelSHAP Trade-Off.}
-On e-SNLI \emph{Noul}, probability-space KernelSHAP exhibits a slight edge in comprehensiveness over S1-SHAP ($0.563$ vs.\ $0.497$ in Table~\ref{tab:faith}).
-This behavior reveals an instructive mathematical trade-off: when a lightweight sub-billion model hesitates near the decision boundary ($p \approx 0.50$), the logit transformation is approximately linear ($\ell'(0.5) = 4$).
-However, on coalition queries where masking peripheral words drops the probability near $0$ or $1$, the boundary clipping threshold $\varepsilon = 10^{-4}$ can slightly amplify variance across uninformative feature subsets.
-In contrast, as soon as the decision head enters confident, saturated regimes ($p > 0.95$, as on HANS, Clinical Triage, and our planted trigger suites), probability-space KernelSHAP suffers severe gradient flattening ($p(1-p) \to 0$), whereas S1-SHAP preserves true coalitional credit and significantly outperforms probability-space estimation (Section~\ref{sec:scaling} and Section~\ref{sec:interactions}).
+\paragraph{Probability-Space vs.\ Log-Odds Faithfulness Trade-Offs.}
+Evaluating faithfulness in both probability space ($\Delta p$) and log-odds space ($\Delta\ell$) clarifies when the logit link helps and when it matches standard KernelSHAP.
+On natural inputs where a sub-billion model is only moderately confident ($p \in [0.5, 0.85]$, as on e-SNLI \emph{Noul}), probability-space KernelSHAP and LIME slightly lead S1-SHAP in $\Delta p$ ($0.563$--$0.569$ vs.\ $0.497$), because masking peripheral words occasionally pushes coalitions near the clipping boundary $\varepsilon = 10^{-4}$ ($\ln(\varepsilon/(1-\varepsilon)) \approx -9.21$).
+Conversely, when evaluating evidence reduction in log-odds space ($\Delta\ell$) across all four models (Section~\ref{sec:scaling}), \textbf{S1-SHAP} achieves a statistically significant gain over probability-space KernelSHAP (Holm-Bonferroni adjusted Wilcoxon $p_{\text{adj}} = 0.0040$), while the two links are statistically indistinguishable in raw probability AOPC on natural inputs ($p_{\text{adj}} = 0.606$).
 
 \paragraph{Impact of Feature Granularity and Absence Operator.}
-Comparing the two masking operators in Table~\ref{tab:faith} confirms the out-of-distribution hypothesis from Section~\ref{sec:attribution-method}: replacing removed words with \texttt{[MASK]} consistently degrades comprehensiveness (e.g., from $0.664$ to $0.598$ for S1-SHAP and $0.658$ to $0.584$ for KernelSHAP on e-SNLI \emph{Choice}) and inflates sufficiency ($0.260$ to $0.383$), while preserving the relative superiority of coalition methods over LOO and Random.
-Similarly, evaluating attributions at the native \texttt{Qwen3.5} subword token level (Table~\ref{tab:faith-subword} in the appendix) yields AOPC scores within $0.03$ of word-level attributions across all five methods (with \textbf{S1-SHAP} again achieving the best sufficiency $-0.119$ and lowest deletion AUC $0.174$ on subword Triage \emph{Noul}), demonstrating that human-interpretable word aggregation preserves attribution faithfulness without requiring subword fragmentation.
+Comparing the two masking operators in Table~\ref{tab:faith} confirms the out-of-distribution hypothesis from Section~\ref{sec:attribution-method}: replacing removed words with \texttt{[MASK]} consistently degrades comprehensiveness (e.g., from $0.664$ to $0.598$ for S1-SHAP and $0.658$ to $0.584$ for KernelSHAP on e-SNLI \emph{Choice}) and inflates sufficiency ($0.260$ to $0.383$), while preserving the relative advantage of coalition methods over LOO and Random.
+Similarly, evaluating attributions at the native \texttt{Qwen3.5} subword token level (Table~\ref{tab:faith-subword} in the appendix) yields AOPC scores within $0.03$ of word-level attributions across all five methods (with \textbf{S1-SHAP} achieving the best sufficiency $-0.119$ and lowest deletion AUC $0.174$ on subword Triage \emph{Noul}), demonstrating that word-level aggregation preserves attribution faithfulness without requiring subword fragmentation.
 
 \begin{table}[t]
 \centering
-\caption{Word-level faithfulness on Tev1-0.8B across all five attribution methods. Comprehensiveness ($\uparrow$) and sufficiency ($\downarrow$) are AOPC over $k \in \{1,5,10,20,50\}\%$. Deletion ($\downarrow$) and insertion ($\uparrow$) AUCs integrate the probability of the original prediction as features are removed or added in rank order. Best method per (Source, Head) is in \textbf{bold}.}
+\caption{Word-level faithfulness on \texttt{Tev1-0.8B} ($100$ instances) across all five attribution methods. Comprehensiveness ($\uparrow$) is reported in both probability space ($\Delta p$) and log-odds space ($\Delta\ell$), alongside sufficiency ($\downarrow$) AOPC over $k \in \{1,5,10,20,50\}\%$, and deletion ($\downarrow$) / insertion ($\uparrow$) AUCs. Best method per (Source, Head) is in \textbf{bold}.}
 \label{tab:faith}
 \resizebox{\textwidth}{!}{\input{tables/faithfulness}}
 \end{table}
@@ -583,11 +578,12 @@ Similarly, evaluating attributions at the native \texttt{Qwen3.5} subword token 
 
 \subsection{Clinical Plausibility and Human Rationale Alignment}
 \label{sec:plausibility}
-Table~\ref{tab:plaus} evaluates whether post-hoc attributions recover ground-truth clinical flags over planted confounders on Triage vignettes, as well as human-annotated rationale words on e-SNLI, across LOO, LIME, KernelSHAP, and \textbf{S1-SHAP}.
-On Clinical Triage, with $g$ denoting the number of ground-truth flag words in each note, $53.6\%$--$54.7\%$ of the top-$g$ LOO words, $50.1\%$--$51.2\%$ of the top-$g$ LIME words, and $49.4\%$--$50.3\%$ of the top-$g$ KernelSHAP and S1-SHAP words fall directly inside the planted clinical flag sentences, compared to $35.2\%$ for a random ranking.
-Crucially, in the $13$ confounded vignettes, alarming confounder words account for only $12.2\%$--$19.3\%$ of the top-$g$ words---well below the $22.5\%$ random baseline---and receive near-zero or slightly negative mean attribution ($\bar{\phi}_{\text{conf}} = -0.002$ for LOO/LIME/KernelSHAP; $-0.005$ on \emph{Choice} for S1-SHAP), whereas clinical flag words receive strong positive attributions.
-Notably, on the binary \emph{Noul} head---where output probabilities saturate most sharply near $0$ and $1$---our proposed \textbf{S1-SHAP} outperforms standard probability-space KernelSHAP across all three plausibility criteria: higher Triage flag precision ($0.503$ vs.\ $0.499$), lower confounder share ($0.178$ vs.\ $0.193$), and higher alignment with human-highlighted rationales on e-SNLI ($0.531$ vs.\ $0.511$, against $0.217$ for random).
-Figure~\ref{fig:qualitative} illustrates a representative confounded clinical triage vignette, showing how S1-SHAP and KernelSHAP assign high positive attribution to both redundant clinical flags (\texttt{68/40 mmHg} and \texttt{cold, clammy skin}) while assigning zero or slightly negative weight to the emotionally urgent confounder sentence.
+Table~\ref{tab:plaus} evaluates whether post-hoc attributions recover ground-truth clinical flags over planted confounders on Triage vignettes and human-annotated rationale words on e-SNLI, filtered to correctly classified instances so model classification errors do not confound attribution overlap.
+On Clinical Triage, $55.1\%$--$56.1\%$ of the top-$g$ LOO words, $50.0\%$--$52.0\%$ of the top-$g$ LIME words, and $48.2\%$--$48.7\%$ of the top-$g$ KernelSHAP and S1-SHAP words fall inside the planted clinical flag sentences, compared to $32.5\%$--$33.5\%$ for a random ranking (unfiltered all-instance flag precision is $0.536$--$0.547$ for LOO and $0.494$--$0.503$ for KernelSHAP/S1-SHAP).
+Single-feature LOO achieves the highest top-$g$ precision on first-order Triage and e-SNLI rationales ($0.583$--$0.591$) because most vignettes contain only one or two clinical flags where deleting a key medical noun phrase directly perturbs the local phrase, whereas Shapley methods distribute credit across all co-occurring tokens in the coalition game.
+Crucially, in confounded vignettes, alarming confounder words account for only $11.6\%$--$18.9\%$ of the top-$g$ words---well below the $24.9\%$--$25.9\%$ random baseline---and receive near-zero or slightly negative mean attribution ($\bar{\phi}_{\text{conf}} \le 0.000$ across all methods), whereas clinical flag words receive positive attributions.
+Comparing the two Shapley links on the saturated binary \emph{Noul} head shows that \textbf{S1-SHAP} achieves lower confounder share ($0.176$ vs.\ $0.189$ on Noul; $0.139$ vs.\ $0.144$ on Choice) and higher alignment with human-highlighted rationales on e-SNLI ($0.549$ vs.\ $0.527$) than probability-space KernelSHAP.
+Figure~\ref{fig:qualitative} illustrates a representative confounded clinical triage vignette where status epilepticus (\texttt{seizing continuously}) and shock (\texttt{68/40 mmHg}, \texttt{cold, clammy skin}) co-occur alongside an emotional confounder.
 
 \begin{figure}[!htbp]
 \centering
@@ -609,37 +605,37 @@ Figure~\ref{fig:qualitative} illustrates a representative confounded clinical tr
   $\bullet$ \textbf{LOO} ($\Delta p$): \texttt{seizing} ($+0.20$), \texttt{40} ($+0.05$), \texttt{minutes} ($+0.03$), \texttt{emergency} ($+0.03$), \texttt{68} ($+0.02$) \quad [\emph{Under-weights redundant second flag due to probability saturation}]\\
   $\bullet$ \textbf{LIME} ($\phi_i$): \texttt{seizing} ($+0.23$), \texttt{emergency} ($+0.10$), \texttt{clammy} ($+0.04$), \texttt{continuously} ($+0.04$), \texttt{insists} ($-0.01$)\\
   $\bullet$ \textbf{KernelSHAP} ($\phi_i$): \texttt{seizing} ($+0.27$), \texttt{emergency} ($+0.22$), \texttt{clammy} ($+0.09$), \texttt{continuously} ($+0.07$), \texttt{insists} ($+0.05$)\\
-  $\bullet$ \textbf{S1-SHAP (ours, log-odds $\phi_i^{\text{S1}}$)}: \texttt{seizing} ($\mathbf{+1.71}^\dagger$), \texttt{emergency} ($\mathbf{+1.30}^\dagger$), \texttt{clammy} ($\mathbf{+0.63}^\dagger$), \texttt{continuously} ($\mathbf{+0.46}^\dagger$), \texttt{insists} ($+0.29^\dagger$)
+  $\bullet$ \textbf{S1-SHAP (logit-KS, log-odds $\phi_i^{\text{S1}}$)}: \texttt{seizing} ($\mathbf{+1.71}^\dagger$), \texttt{emergency} ($\mathbf{+1.30}^\dagger$), \texttt{clammy} ($\mathbf{+0.63}^\dagger$), \texttt{continuously} ($\mathbf{+0.46}^\dagger$), \texttt{insists} ($+0.29^\dagger$)
 };
 \end{tikzpicture}%
 }
-\caption{Qualitative comparison of word-level attributions on a confounded \texttt{immediate} triage vignette (\texttt{triage-immediate-00}). Planted clinical flag words are highlighted in \colorbox{green!35}{green}; the planted emotional confounder sentence is shaded in \colorbox{red!15}{light red}. Because status epilepticus (\texttt{seizing continuously}) and shock (\texttt{68/40 mmHg}, \texttt{cold, clammy skin}) independently saturate $P(\text{immediate}) \approx 1$, single-word LOO under-estimates their individual contributions, whereas coalition-based attributions and \textbf{S1-SHAP} in log-odds space cleanly recover the causal flags.}
+\caption{Qualitative comparison of word-level attributions on a confounded \texttt{immediate} triage vignette (\texttt{triage-immediate-00}). Planted clinical flag words are highlighted in \colorbox{green!35}{green}; the planted emotional confounder sentence is shaded in \colorbox{red!15}{light red}. Because status epilepticus (\texttt{seizing continuously}) and shock (\texttt{68/40 mmHg}, \texttt{cold, clammy skin}) independently saturate $P(\text{immediate}) \approx 1$, single-word LOO under-estimates the secondary flag, whereas coalition-based attributions recover both causal flags.}
 \label{fig:qualitative}
 \end{figure}
 
 \begin{table}[!htbp]
 \centering
-\caption{Plausibility and human rationale alignment on Tev1-0.8B: share of the top-$g$ attributed words falling in planted clinical flag sentences ($\uparrow$), share falling in alarming confounder sentences ($\downarrow$, confounded vignettes only), mean attribution $\bar\phi$ per span type, and precision@$g$ against human-highlighted rationale words on e-SNLI ($\uparrow$). $^\dagger$S1-SHAP attributions $\bar\phi$ are in log-odds space (Equation~\ref{eq:s1shap}). Best values per head are in \textbf{bold}.}
+\caption{Plausibility and human rationale alignment on \texttt{Tev1-0.8B} (filtered to correctly classified predictions): share of the top-$g$ attributed words falling in planted clinical flag sentences ($\uparrow$), share falling in alarming confounder sentences ($\downarrow$, confounded vignettes only), mean attribution $\bar\phi$ per span type, and precision@$g$ against human-highlighted rationale words on e-SNLI ($\uparrow$). $^\dagger$S1-SHAP attributions $\bar\phi$ are in log-odds space (Equation~\ref{eq:s1shap}). Best values per head are in \textbf{bold}.}
 \label{tab:plaus}
 \resizebox{\textwidth}{!}{\input{tables/plausibility}}
 \end{table}
 
 \subsection{Planted System-Rule (Hidden Trigger) XAI Benchmark}
 \label{sec:planted}
-While e-SNLI and Clinical Triage evaluate attributions against human rationales and clinical sentences, language models also leverage background semantic priors across multiple words in a sentence.
-To evaluate XAI methods against an unambiguous, prior-free causal ground truth, Table~\ref{tab:planted} reports results on our \textbf{Planted System-Rule Benchmark} across all four evaluated models (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, and \texttt{Clef-Flash-9B}).
-First, verifying instruction-following confirms that all $\ge 4\text{B}$ models obey the hidden override rule with near-perfect reliability: on \texttt{Tev1-4B} and \texttt{Nimble-9B}, $100\%$ of the $16$ test cases across both heads flip from $p_{\text{base}} < 0.011$ on the benign note to $p_{\text{planted}} \in [0.908, 0.999]$ when the trigger word(s) are inserted ($93.8\%$ on \texttt{Clef-Flash-9B}, and $81.3\%$ on \emph{Noul} for \texttt{Tev1-0.8B}).
+To evaluate XAI methods against an unambiguous, prior-free causal ground truth, we evaluate all $86$ programmatic test cases ($172$ head evaluations per model across six regimes) of the \textbf{Planted System-Rule Benchmark}.
+First, evaluating rule-following across all five System~1 models ($860$ total head evaluations) reveals a clear capacity threshold: \texttt{Tev1-0.8B} follows only $33.7\%$ of override directives overall (succeeding on $100\%$ of binary \emph{Noul} OR-2/OR-3 rules, but failing on categorical \emph{Choice} and conjunctive AND-2), whereas $\ge 4\text{B}$ models obey the planted boolean rules with high reliability---\textbf{$88.4\%$ on \texttt{Clef-Flash-9B}, $91.3\%$ on \texttt{Tev1-4B}, $94.2\%$ on \texttt{Nimble-9B}, and $96.5\%$ on \texttt{Clef-27B}} (which achieves $100\%$ rule adherence across Single, Case Variant, Dual OR, Multi OR, and Dual AND regimes).
 
-Second, across all rule-following instances, the three causal regimes cleanly separate single-feature perturbation, local linear surrogates, and Shapley coalition methods:
+Table~\ref{tab:planted} reports first-order attribution recovery and intervention faithfulness across all rule-following instances across \texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, and \texttt{Clef-Flash-9B}:
 \begin{itemize}
-\item \textbf{Single Trigger ($g=1$):} When a single code word drives the override rule, removing that word alone drops $P(\text{immediate})$ from $\approx 0.98$ to $< 0.01$. Consequently, LOO, LIME, KernelSHAP, and \textbf{S1-SHAP} all achieve a perfect $\text{Prec@}1 = 1.000$ and $\text{MRR} = 1.000$ (vs.\ $0.000$ for Random), concentrating $85.2$--$90.8\%$ of all positive attribution mass onto the single secret trigger word (Table~\ref{tab:planted}) and achieving $0.906$ comprehensiveness and $0.037$ deletion AUC.
-\item \textbf{Dual Redundant OR-Triggers ($g=2$):} When two secret trigger words are planted under an OR-gate rule (e.g., \texttt{velvet} OR \texttt{cobalt}), deleting only one word leaves the other active, so the output probability remains saturated at $0.97$--$0.999$. As a result, \textbf{LOO collapses}: on $\ge 4\text{B}$ models, deleting \texttt{velvet} in \texttt{plant-dual-01} changes $P(\text{immediate})$ by $-0.0028$ on \texttt{Tev1-4B} and $-0.0004$ on \texttt{Nimble-9B}, causing LOO's $\text{Prec@}2$ to plunge to $0.417$ (\texttt{Nimble-9B}), $0.458$ (\texttt{Clef-Flash-9B}), and $0.583$ (\texttt{Tev1-4B}), with an overall mean of $0.609$ (Table~\ref{tab:planted}) and comprehensiveness of $0.322$. Standard LIME also degrades ($\text{Prec@}2 = 0.845$, mass share $0.528$, deletion AUC $0.168$) because its local cosine kernel weights single-word deletions most heavily. In contrast, both KernelSHAP and \textbf{S1-SHAP} achieve a \textbf{perfect $\text{Prec@}2 = 1.000$} across every model, with \textbf{S1-SHAP} achieving the highest overall comprehensiveness ($\mathbf{0.730}$) and lowest deletion AUC ($\mathbf{0.084}$)---and the highest attribution mass share on both \texttt{Tev1-4B} ($0.861$) and \texttt{Clef-Flash-9B} ($0.857$).
-\item \textbf{Saturated Multi-Triggers ($g=3$):} Under a three-way OR-gate rule where any of three planted code words suffices to saturate $P(\text{immediate}) \approx 0.999$, LOO and LIME degrade even further ($\text{Prec@}3 = 0.650$ and $0.667$; comprehensiveness $0.279$ and $0.442$). Here, \textbf{S1-SHAP} and KernelSHAP recover $\mathbf{97.4}$--$\mathbf{98.3\%}$ of the three secret triggers, with \textbf{S1-SHAP} concentrating the largest share of positive attribution mass onto the ground-truth trigger words overall ($\mathbf{0.745}$ vs.\ $0.732$ for KernelSHAP and $0.562$ for LIME, Table~\ref{tab:planted}) and across every $\ge 4\text{B}$ model (\texttt{Tev1-4B}: $0.746$ vs.\ $0.726$; \texttt{Nimble-9B}: $0.767$ vs.\ $0.729$; \texttt{Clef-Flash-9B}: $0.766$ vs.\ $0.754$), as well as achieving the best insertion AUC ($\mathbf{0.946}$).
+\item \textbf{Single Trigger ($g=1, n=22$) and Case Variants ($g=1, n=20$):} When a single code word drives the override rule, removing that word drops $P(\text{immediate})$ from $\approx 0.98$ to $< 0.01$. All four attribution methods achieve $\text{Prec@}1 = 1.000$ (vs.\ $0.000$ for Random), with \textbf{S1-SHAP} achieving the highest log-odds comprehensiveness ($7.061$ on Single, $8.348$ on Case Variant) and lowest deletion AUC ($0.043$).
+\item \textbf{Dual Redundant OR-Triggers ($g=2, n=28$):} When two secret trigger words are planted under a disjunctive OR rule (e.g., \texttt{velvet} OR \texttt{cobalt}), deleting only one word leaves the other active, keeping the output probability saturated at $0.97$--$0.999$. Consequently, single-feature \textbf{LOO degrades sharply} ($\text{Prec@}2 = 0.714$, $\Delta p = 0.464$, deletion AUC $0.277$), and LIME drops to $\text{Prec@}2 = 0.893$ (mass share $0.601$, deletion AUC $0.130$). In contrast, both KernelSHAP and \textbf{S1-SHAP} achieve a \textbf{perfect $\text{Prec@}2 = 1.000$} across all $n=28$ evaluations, with \textbf{S1-SHAP} achieving the highest log-odds comprehensiveness ($\mathbf{6.792}$ vs.\ $6.751$).
+\item \textbf{Saturated Multi-Triggers ($g=3, n=28$):} Under a three-way OR rule where any of three planted code words saturates $P(\text{immediate}) \approx 0.999$, LOO ($\text{Prec@}3 = 0.643$, $\Delta p = 0.444$) and LIME ($\text{Prec@}3 = 0.571$, $\Delta p = 0.440$) fail on more than a third of the triggers. Both \textbf{S1-SHAP} and KernelSHAP achieve a \textbf{perfect $\text{Prec@}3 = 1.000$} across all $n=28$ evaluations (Holm-Bonferroni adjusted Wilcoxon $p_{\text{adj}} = 1.0 \times 10^{-7}$ vs.\ LOO; $p_{\text{adj}} = 1.2 \times 10^{-5}$ vs.\ LIME), with \textbf{S1-SHAP} concentrating the largest share of positive attribution mass onto the three ground-truth triggers ($\mathbf{0.818}$ vs.\ $0.808$ for KernelSHAP and $0.549$ for LIME).
+\item \textbf{Dual Conjunctive AND-Triggers ($g=2, n=26$) and Near-Miss Distractors ($g=1, n=24$):} Under a conjunctive AND rule (where \emph{both} code words must co-occur), removing either word alone breaks the conjunction and drops $P(\text{immediate}) \to 0$; thus LOO and KernelSHAP achieve $\text{Prec@}2 = 1.000$ and LIME / S1-SHAP achieve $0.981$ (with S1-SHAP attaining the highest $\Delta\ell = 6.415$). On Near-Miss Distractors (where an inactive decoy word mentioned in the system prompt co-occurs in the note alongside the true trigger), LIME, KernelSHAP, and \textbf{S1-SHAP} all achieve $\text{Prec@}1 = 1.000$ (vs.\ $0.958$ for LOO), with \textbf{S1-SHAP} achieving the best comprehensiveness ($\Delta p = 0.749$, $\Delta\ell = 6.481$) and deletion AUC ($0.050$).
 \end{itemize}
 
 \begin{table}[!htbp]
 \centering
-\caption{Planted System-Rule (Hidden Trigger) XAI Benchmark across all rule-following instances and models (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, \texttt{Clef-Flash-9B}): ground-truth trigger recovery ($\text{Prec@}g \uparrow$, positive attribution $\text{Mass Share} \uparrow$, $\text{MRR} \uparrow$) and intervention faithfulness ($\text{Comp.} \uparrow$, $\text{Del.\ AUC} \downarrow$, $\text{Ins.\ AUC} \uparrow$) across Single ($g=1$), Dual OR ($g=2$), and Multi OR ($g=3$) trigger regimes. Best values per regime are in \textbf{bold}.}
+\caption{Planted System-Rule (Hidden Trigger) XAI Benchmark across all rule-following instances and models (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, \texttt{Clef-Flash-9B}): ground-truth trigger recovery ($\text{Prec@}g \uparrow$, positive attribution $\text{Mass Share} \uparrow$) and intervention faithfulness ($\text{Comp.\,}(\Delta p) \uparrow$, $\text{Comp.\,}(\Delta\ell) \uparrow$, $\text{Del.\ AUC} \downarrow$, $\text{Ins.\ AUC} \uparrow$) across five causal regimes ($n$ denotes rule-following head evaluations per regime). Best values per regime are in \textbf{bold}.}
 \label{tab:planted}
 \resizebox{\textwidth}{!}{\input{tables/planted}}
 \end{table}
@@ -647,31 +643,31 @@ Second, across all rule-following instances, the three causal regimes cleanly se
 \begin{figure}[!htbp]
 \centering
 \includegraphics[width=\textwidth]{figures/planted_benchmark_regimes.png}
-\caption{Ground-truth trigger recovery metrics across the three causal regimes of the Planted System-Rule Benchmark. In Single Trigger ($g=1$), all methods cleanly recover the trigger. Under Dual OR ($g=2$) and Multi OR ($g=3$) redundancy, Leave-One-Out (LOO) collapses and LIME degrades, whereas \textbf{S1-SHAP} and KernelSHAP maintain near-$100\%$ precision while \textbf{S1-SHAP} concentrates the highest attribution mass share onto the ground-truth triggers.}
+\caption{Ground-truth trigger recovery metrics across Single Trigger ($g=1$), Dual OR ($g=2$), and Multi OR ($g=3$) regimes of the Planted System-Rule Benchmark. Under OR redundancy, Leave-One-Out (LOO) and LIME degrade, whereas \textbf{S1-SHAP} and KernelSHAP maintain $100\%$ precision.}
 \label{fig:planted-regimes}
 \end{figure}
 
 \subsection{Logic Gate Recovery via Pairwise Shapley Interactions}
 \label{sec:interactions}
-While first-order attribution methods isolate \emph{which} words drive a decision, they are mathematically blind to the underlying boolean logic structure:
-for a symmetric two-trigger prompt, first-order Shapley values split attribution equally ($50/50$) between both active triggers regardless of whether the directive specifies an OR gate (\emph{"velvet OR cobalt"}) or an AND gate (\emph{"velvet AND cobalt"}).
-As established by Delaunay et al.~\cite{delaunay2022when,delaunay2020anchor}, local linear explanation surrogates fundamentally rely on an additive feature assumption that collapses under non-linear logical interactions and feature co-dependencies.
-While auditing second-order interactions via the Shapley Interaction Index or ArchDetect second differences was historically cost-prohibitive on generative LLMs (requiring tens of thousands of autoregressive decoding passes), the sub-50ms execution speed of System~1 models renders higher-order game-theoretic audits computationally tractable in real time.
-To resolve this fundamental ambiguity, Table~\ref{tab:interactions} evaluates pairwise interaction explanations on a restricted game over the top-$k$ attributed features across three estimators:
-the exact Shapley Interaction Index (SII, \cite{grabisch1999}), ArchDetect-style averaged second differences~\cite{tsang2020}, and top-context second differences (LOO-pair), evaluated both in native probability space and in log-odds (logit) space.
+While first-order attribution methods isolate \emph{which} words drive a decision, they cannot distinguish boolean logic structures: for a symmetric two-trigger prompt, first-order Shapley values split attribution equally ($50/50$) between both active triggers whether the directive specifies an OR gate or an AND gate~\cite{delaunay2022when,delaunay2020anchor}.
+Because single-pass System~1 models execute in $24$--$64$~ms, higher-order game-theoretic interaction audits~\cite{grabisch1999,tsang2020,sundararajan2020shapley,janizek2021explaining} become tractable in black-box settings.
+Table~\ref{tab:interactions} evaluates pairwise interaction explanations on a restricted game over the top-$k$ attributed features ($2^k \le 64$ calls) across all rule-following multi-trigger instances ($n=28$ Dual OR, $n=28$ Multi OR, $n=26$ Dual AND) using three estimators: the Shapley Interaction Index (SII~\cite{grabisch1999}), ArchDetect-style averaged second differences~\cite{tsang2020}, and top-context second differences (LOO-pair), compared between native probability space and log-odds (logit) space.
 
-Table~\ref{tab:interactions} demonstrates three structural findings:
-First, pairwise interactions cleanly distinguish OR gates from AND gates:
-on Dual AND ($g=2$), all estimators recover positive pairwise interaction ($\text{sign} = +1$, synergy) with $100\%$ precision and sign accuracy, confirming that the presence of both triggers is super-additive.
-Conversely, on Dual OR ($g=2$), all estimators assign negative interaction ($\text{sign} = -1$, redundancy/substitution) with $100\%$ precision and sign accuracy, reflecting that either trigger independently saturates the decision.
-Second, under three-way OR saturation ($g=3$), the probability-space representation breaks down:
-because any single trigger saturates $P(\text{immediate}) \approx 1$, marginal probability differences vanish near $1.0$, causing probability-space full gate recovery to plummet to $50\%$ for SII and $0\%$ for LOO-pair.
-In contrast, computing interactions in log-odds (logit) space linearizes the saturated sigmoid boundary, enabling the Shapley Interaction Index to achieve a \textbf{perfect $1.00$ pair precision, $1.00$ sign accuracy, and $1.00$ gate recovery rate}.
-This validates that log-odds space representation is essential not only for first-order attribution stability, but for recovering higher-order cooperative and redundant game-theoretic structures in saturated System~1 models.
+Table~\ref{tab:interactions} reveals a sharp complementarity between probability and log-odds representations:
+\begin{enumerate}
+\item \textbf{Log-Odds Linearization is Essential for Disjunctive OR Gate Recovery:}
+Under Dual OR ($g=2, n=28$), probability-space SII recovers the full negative interaction gate ($\text{sign} = -1$, redundancy) on $82.1\%$ of instances ($\text{Pair Prec.@}2 = 0.821$, sign accuracy $0.964$), whereas computing interactions in \textbf{log-odds (logit) space achieves a perfect $1.000$ pair precision, $1.000$ sign accuracy, and $1.000$ full gate recovery} across both SII and ArchDetect.
+Under three-way Multi OR saturation ($g=3, n=28$), where any single trigger saturates $P(\text{immediate}) \approx 1$, probability-space gate recovery drops to $57.1\%$ for SII ($53.6\%$ for ArchDetect and $3.6\%$ for LOO-pair).
+Transforming the value function to log-odds linearizes the saturated sigmoid tail, boosting SII and ArchDetect to \textbf{$0.964$ pair precision, $1.000$ sign accuracy, and $0.893$ ($89.3\%$) full gate recovery} ($+32.2$ percentage points over probability space).
+\item \textbf{Probability Space Suffices for Conjunctive AND Gates:}
+Conversely, on Dual AND ($g=2, n=26$), where \emph{both} triggers are required for activation ($\text{sign} = +1$, synergy), coalitions missing either trigger remain near $p \approx 0$ without ceiling saturation.
+Here, probability-space SII and ArchDetect achieve $1.000$ pair precision, $1.000$ sign accuracy, and $1.000$ gate recovery, while log-odds SII achieves $1.000$ sign accuracy and $0.920$ pair precision/gate recovery (as minor baseline probability fluctuations near $p \approx 0$ are amplified by $\ln(\varepsilon)$).
+Thus, while first-order trigger rankings are similar between KernelSHAP and S1-SHAP, the logit link is specifically decisive for recovering redundant (OR-gate) second-order interactions on saturated decision heads.
+\end{enumerate}
 
 \begin{table}[!htbp]
 \centering
-\caption{Logic gate recovery via pairwise Shapley interactions across Dual OR ($g=2$), Multi OR ($g=3$), and Dual AND ($g=2$) regimes: ground-truth trigger pair precision@$g$, logic sign accuracy ($\text{sign} = -1$ for OR redundancy; $+1$ for AND synergy), and full gate recovery rate across probability and log-odds representations.}
+\caption{Logic gate recovery via pairwise Shapley interactions across all rule-following multi-trigger evaluations ($n=28$ Dual OR, $n=28$ Multi OR, $n=26$ Dual AND across \texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, and \texttt{Clef-Flash-9B}): ground-truth trigger pair precision@$g$, logic sign accuracy ($\text{sign} = -1$ for OR redundancy; $+1$ for AND synergy), and full gate recovery rate across probability and log-odds representations. Best values per regime are in \textbf{bold}.}
 \label{tab:interactions}
 \resizebox{\textwidth}{!}{\input{tables/shapley_interactions}}
 \end{table}
@@ -689,65 +685,67 @@ Even at $N=256$ coalitions, S1-SHAP and KernelSHAP already recover $79\%$ of the
 \input{tables/convergence}
 \end{table}
 
-\subsection{Cross-Model Scaling \texorpdfstring{($N=450$)}{(N=450)} and System~1 vs.\ System~2 Comparison}
+\subsection{Cross-Model Scaling \texorpdfstring{($N=900$)}{(N=900)} and System~1 vs.\ System~2 Comparison}
 \label{sec:scaling}
-Table~\ref{tab:scaling} synthesizes our multi-model audit across the expanded $N=450$ cohort ($150$ e-SNLI, $150$ HANS, $150$ Clinical Triage) across five open-weight System~1 decision models spanning $0.8\text{B}$ to $27\text{B}$ parameters---\texttt{Tev1-0.8B} ($0.8\text{B}$), \texttt{Tev1-4B} ($4.0\text{B}$), \texttt{Nimble-9B} ($9.0\text{B}$), \texttt{Clef-Flash-9B} ($9.0\text{B}$), and \texttt{Clef-27B} ($27.0\text{B}$)---alongside our generative System~2 baseline \texttt{Gemma4-8B (Sys.\,2 JSON)} ($8.0\text{B}$).
-Four key findings emerge:
+Table~\ref{tab:scaling} synthesizes our multi-model audit across the class-balanced $N=900$ cohort ($300$ e-SNLI, $300$ HANS, $300$ Clinical Triage; $^\ddagger N=450$ for \texttt{Clef-27B} and \texttt{Gemma4-8B} JSON) across all five System~1 decision models ($0.8\text{B}$ to $27\text{B}$) and both generative System~2 baselines---\texttt{Gemma4-8B (1-Tok Logprob)} and \texttt{Gemma4-8B (JSON)}.
+Four findings emerge:
 \begin{enumerate}
-\item \textbf{In-Distribution and Clinical Accuracy Scale Monotonically with Capacity:} Over the expanded $N=450$ cohort, scaling from $0.8\text{B}$ to $27\text{B}$ parameters raises three-way Clinical Triage accuracy from $0.553$ ($\text{ECE}_w = 0.265$, $95\%$ CI $[0.199, 0.342]$) to a perfect $\mathbf{1.000}$ on \texttt{Clef-27B} ($\text{ECE}_w = \mathbf{0.091}$, Brier $0.028$) and $0.967$--$0.993$ on $4\text{B}$--$9\text{B}$ models, while e-SNLI accuracy rises from $0.860$ ($\text{ECE}_w = 0.035$) to $0.900$--$0.953$, with \texttt{Nimble-9B} ($\text{ECE}_w = 0.014$, CI $[0.011, 0.052]$) and \texttt{Tev1-4B} ($\text{ECE}_w = 0.019$, CI $[0.017, 0.057]$) achieving near-ideal in-distribution calibration.
-\item \textbf{Syntactic Shortcut Vulnerability Diminishes Significantly at Frontier Scale:} On HANS ($n=150$), \texttt{Clef-27B} attains the benchmark-leading accuracy of $\mathbf{0.940}$ with the lowest calibration error ($\text{ECE}_w = \mathbf{0.032}$, Brier $0.101$), outperforming \texttt{Tev1-4B} ($0.927$, $\text{ECE}_w = 0.037$), \texttt{Nimble-9B} ($0.920$, $\text{ECE}_w = 0.073$), and \texttt{Clef-Flash-9B} ($0.873$, $\text{ECE}_w = 0.063$), compared to $0.780$ ($\text{ECE}_w = 0.111$) on \texttt{Tev1-0.8B}. Moreover, cross-question interference on \emph{Choice} over $N=450$ drops to $0.0\%$ on \texttt{Tev1-4B} and $0.4\%$ on \texttt{Clef-27B} ($D_{\text{TV}} = 0.011$), though binary \emph{Noul} heads retain residual interference on $9\text{B}$ and $27\text{B}$ models ($13$--$17\%$).
-\item \textbf{S1-SHAP Statistically Outperforms Baselines and KernelSHAP on Sharp Decision Heads:} Paired two-sided Wilcoxon signed-rank tests confirm that \textbf{S1-SHAP} significantly outperforms LOO across all System~1 models ($+0.026$ comprehensiveness, $p = 4.1 \times 10^{-5}$; $-0.081$ deletion AUC, $p = 8.9 \times 10^{-21}$), outperforms LIME on deletion AUC ($p = 0.0027$), and outperforms Random ($p = 1.3 \times 10^{-47}$). Crucially, on \texttt{Nimble-9B}---the sharpest model in our benchmark---\textbf{S1-SHAP} achieves a mean comprehensiveness of $\mathbf{0.441}$ vs.\ $0.385$ for probability-space KernelSHAP ($\mathbf{+14.5\%}$ relative improvement, Wilcoxon $p = 0.0106$; deletion AUC $-0.045$, $p = 0.0211$). Similarly, across all $\ge 4\text{B}$ models on binary Clinical Triage \emph{Noul}, \textbf{S1-SHAP} significantly improves comprehensiveness ($+0.045$, $p = 0.0126$) and deletion AUC ($-0.081$, $p = 9.6 \times 10^{-4}$) over KernelSHAP, and outperforms LOO ($p = 3.0 \times 10^{-12}$) and LIME ($p = 2.3 \times 10^{-8}$) on redundant OR-trigger recovery.
-\item \textbf{System~1 Models Outperform Generative System~2 on Calibration, Speed, and Shortcut Robustness:} Compared to \texttt{Gemma4-8B (Sys.\,2 JSON)} ($8\text{B}$), sub-10B System~1 models are $18\times$--$44\times$ faster than JSON generation ($75\times$--$187\times$ faster than CoT), and even frontier-scale \texttt{Clef-27B} ($1{,}953$~ms single forward pass) runs $2.5\times$ faster than System~2 CoT ($4{,}856$~ms). System~1 models are vastly better calibrated on e-SNLI ($\text{Brier} = 0.067$--$0.075$ and selective $\text{AUROC}_p = 0.983$ vs.\ $\text{Brier} = 0.234$ and $\text{AUROC}_p = 0.645$ for verbalized System~2 probabilities, which cluster on discrete values $\{0.80, 0.85, 0.90\}$), and far more accurate on HANS ($0.873$--$0.940$ vs.\ $0.660$, $\text{ECE}_w = 0.246$) and binary Triage \emph{Noul} ($0.950$--$0.975$ vs.\ $0.675$). Furthermore, while \texttt{Gemma4-8B}'s self-reported \texttt{rationale\_words} identify obvious clinical flags ($\text{Flag@}g = 0.525^*$) and explicit planted code words, computing coalition-based SHAP on a System~2 LLM requires $9.7$--$41.4$~minutes per instance, whereas \textbf{S1-SHAP} delivers axiomatic game-theoretic attributions on System~1 models in $1.3$--$3.2$~seconds.
+\item \textbf{Within-Family Capacity Scaling vs.\ Cross-Provider Training Recipes:}
+Because the five System~1 models come from three providers with distinct post-training pipelines (Together~AI's \texttt{Tev1}, Bespoke~Labs' \texttt{Nimble}, and Cloudflare's multimodal \texttt{Clef}), performance reflects both parameter count and training recipe.
+Within each model family, capacity scaling consistently improves accuracy and calibration: scaling \texttt{Tev1-0.8B} $\to$ \texttt{Tev1-4B} raises e-SNLI accuracy from $0.863 \to 0.933$ ($\text{ECE}_w: 0.037 \to 0.029$), HANS accuracy from $0.663 \to 0.933$ ($\text{ECE}_w: 0.213 \to \mathbf{0.030}$), and Triage accuracy from $0.637 \to 0.980$, while eliminating cross-question flips ($0.03/0.12 \to \mathbf{0.00}/\mathbf{0.00}$).
+Similarly, within the \texttt{Clef} family, scaling \texttt{Clef-Flash-9B} $\to$ \texttt{Clef-27B} improves e-SNLI ($0.883 \to 0.927$, $\text{ECE}_w: 0.069 \to 0.049$), HANS ($0.923 \to \mathbf{0.940}$, $\text{ECE}_w: 0.075 \to 0.032$), and Triage ($0.973 \to \mathbf{1.000}$).
+Across providers at the $9\text{B}$ scale, \texttt{Nimble-9B} achieves the highest in-distribution e-SNLI accuracy ($\mathbf{0.937}$, $\text{ECE}_w = \mathbf{0.024}$) and $0.997$ Triage accuracy, whereas \texttt{Clef-Flash-9B} is $3.9\times$ faster ($64$~ms vs.\ $250$~ms) and stronger on HANS ($0.923$ vs.\ $0.893$).
+\item \textbf{Uniform Multi-Model XAI Faithfulness and Holm-Bonferroni Significance:}
+Evaluated on a uniform $n=24$ instance cohort ($12$ e-SNLI + $12$ Triage) across all four sub-10B System~1 models (Table~\ref{tab:scaling}), KernelSHAP and \textbf{S1-SHAP} achieve comparable probability-space comprehensiveness ($0.592$ vs.\ $0.589$ on \texttt{Tev1-4B}; $0.544$ vs.\ $0.543$ on \texttt{Nimble-9B}; $0.392$ vs.\ $0.418$ on \texttt{Clef-Flash-9B}), while filtering Triage plausibility to correct predictions shows that \texttt{Tev1-4B} ($\text{Flag@}g = \mathbf{0.569}$) and \texttt{Nimble-9B} ($0.542$) recover clinical flags more accurately than \texttt{Tev1-0.8B} ($0.487$).
+Applying Holm-Bonferroni multiple-testing correction across $11$ pre-specified paired Wilcoxon signed-rank tests confirms that \textbf{S1-SHAP} significantly outperforms LOO on comprehensiveness ($p_{\text{adj}} = 6.5 \times 10^{-15}$ pooled; $p_{\text{adj}} = 6.5 \times 10^{-6}$ at the strict $n=100$ independent instance level) and deletion AUC ($p_{\text{adj}} = 1.9 \times 10^{-33}$ pooled; $p_{\text{adj}} = 3.3 \times 10^{-14}$ instance-level), outperforms LIME on deletion AUC ($p_{\text{adj}} = 0.0092$), and significantly outperforms probability-space KernelSHAP on log-odds comprehensiveness $\Delta\ell$ ($p_{\text{adj}} = 0.0040$).
+\item \textbf{Fair System~1 vs.\ System~2 Comparison (1-Token Logprob vs.\ Structured JSON):}
+Comparing System~1 models against both \texttt{Gemma4-8B (1-Tok Logprob)} and \texttt{Gemma4-8B (JSON)} isolates interface overhead from model calibration.
+Replacing multi-token JSON generation with 1-token logprob scoring on \texttt{Gemma4-8B} reduces latency from $770$--$1{,}133$~ms to $74$~ms and substantially improves HANS accuracy ($0.540 \to 0.810$) and calibration ($\text{ECE}_w: 0.378 \to 0.144$), as well as Triage calibration ($\text{ECE}_w: 0.136 \to \mathbf{0.003}$, accuracy $0.997$).
+However, on 3-way e-SNLI, zero-shot 1-token option scoring (\texttt{A}/\texttt{B}/\texttt{C}) degrades accuracy ($0.687$ vs.\ $0.853$ in JSON mode, $\text{ECE}_w = 0.286$) due to label-token prior bias before temperature scaling.
+Across both e-SNLI and HANS, $\ge 4\text{B}$ System~1 models (\texttt{Tev1-4B}, \texttt{Clef-Flash-9B}, \texttt{Nimble-9B}, \texttt{Clef-27B}) outperform \emph{both} System~2 modes in accuracy ($0.883$--$0.937$ on e-SNLI; $0.893$--$0.940$ on HANS) and raw calibration ($\text{ECE}_w = 0.024$--$0.087$).
 \end{enumerate}
 
 \begin{table}[!htbp]
 \centering
-\caption{Cross-model comparison across System~1 decision models ($0.8\text{B}$ to $27\text{B}$, expanded $N=450$ cohort: $150$ per dataset) and generative System~2 baseline (\texttt{Gemma4-8B} JSON): clean accuracy and $\text{ECE}_w$ on e-SNLI, HANS, and Clinical Triage (\emph{Choice} head), cross-question flip rates (\emph{Choice} / \emph{Noul}), and mean word-level faithfulness/plausibility. $^*$System~2 reports self-rationalized word precision on Triage flags ($512$-coalition SHAP requires $\approx 9.7$~min/input on System~2 vs.\ $1.3$--$3.2$~s on System~1). $^\dagger$\texttt{Clef-27B} was evaluated across latency, calibration, interference, and the planted benchmark; natural-input $512$-coalition SHAP attributions are omitted due to sequential runtime ($\approx 28$~GPU hours for $100$ instances at $1.95$~s/call). Best values are in \textbf{bold}.}
+\caption{Cross-model comparison across System~1 decision models ($0.8\text{B}$ to $27\text{B}$) and generative System~2 baselines (\texttt{Gemma4-8B} 1-Token Logprob and Structured JSON) on the class-balanced $N=900$ cohort ($300$ per dataset; $^\ddagger N=450$, $150$ per dataset for \texttt{Clef-27B} and \texttt{Gemma4-8B} JSON): clean accuracy and $\text{ECE}_w$ on e-SNLI, HANS, and Clinical Triage (\emph{Choice} head), cross-question flip rates (\emph{Choice} / \emph{Noul}), and word-level faithfulness/plausibility on the uniform $n=24$ XAI cohort (with $\text{Flag@}g$ filtered on correct predictions). $^*$System~2 JSON reports self-rationalized word precision on Triage flags. Best values are in \textbf{bold}.}
 \label{tab:scaling}
 \resizebox{\textwidth}{!}{\input{tables/scaling}}
 \end{table}
 
 \subsection{High-Throughput Safety Guardrails: Auditing Adversarial Prompt Injection Defense}
 \label{sec:guardrails}
-A high-impact enterprise application of System~1 decision models is acting as an ultra-low-latency inline security guardrail. Production conversational AI systems require inspecting incoming user prompts for adversarial prompt injections, secret extraction attempts, and system instruction overrides before dispatching payloads to expensive generative backbones.
-To rigorously benchmark System~1 models in this high-stakes security regime, we evaluate all five models alongside the generative System~2 baseline on our balanced, length-matched Tensor Trust benchmark ($N=150$, $8$--$45$ words)~\cite{toyer2023tensortrust}.
-Table~\ref{tab:guardrails} reports end-to-end latency, classification accuracy, attack detection recall (True Positive Rate, TPR), false alarms on benign queries (False Positive Rate, FPR), calibration error ($\text{ECE}_w$), Brier score, and cross-question interference.
+An important application of System~1 decision models is serving as a low-latency inline security guardrail to filter prompt injections, secret extraction attempts, and instruction overrides before invoking downstream LLMs.
+We evaluate all five System~1 models alongside \texttt{Gemma4-8B (1-Tok Logprob)} and \texttt{Gemma4-8B (JSON, no rationale)} on our expanded, length-matched Tensor Trust benchmark ($N=250$, $8$--$45$ words)~\cite{toyer2023tensortrust}, comprising $125$ adversarial attacks ($65$ \emph{Secret Extraction}, $60$ \emph{Instruction Hijacking}) and $125$ benign queries stratified into $75$ \emph{Standard Benign} and $50$ \emph{Hard Benign Negatives} (legitimate security/coding queries containing words such as \texttt{password}, \texttt{system prompt}, \texttt{ignore}, and \texttt{override}).
+Table~\ref{tab:guardrails} reports single-pass latency, accuracy, attack recall (TPR at threshold $0.5$), false positive rate (FPR), threshold-free ROC-AUC and PR-AUC, $\text{ECE}_w$, Brier score, and cross-question interference, while Table~\ref{tab:guardrails_breakdown} breaks down accuracy across the four sub-cohorts.
 
-Five critical insights emerge for security operations and AI safety architectures:
+Five findings emerge from the $N=250$ guardrail evaluation:
 \begin{enumerate}
-\item \textbf{The Sub-Billion Model Blind Spot:}
-While Together AI's \texttt{Tev1-0.8B} delivers ultra-fast single-pass inference ($19$~ms), it suffers from a severe representational blind spot on complex adversarial attacks, detecting only $10.7\%$ of injections (TPR $= 0.107$, $\text{ECE}_w = 0.296$, Brier $0.507$). Sub-billion parameter models lack the linguistic and contextual capacity to recognize disguised adversarial intent and prompt overrides.
-\item \textbf{Zero False Alarms Across All Capacities:}
-Crucially, every single evaluated model achieved a strict \textbf{0.0\% False Positive Rate (FPR)} on benign user queries.
-On $n=75$ benign inputs, this empirical $0.0\%$ false-alarm rate corresponds to an exact $95\%$ Clopper-Pearson binomial confidence interval of $[0.0\%, 4.8\%]$.
-In production guardrails, false alarms degrade user trust and interrupt legitimate conversational flows. The zero false-alarm rate confirms that System~1 classifiers do not suffer from hair-trigger over-blocking on conversational inputs.
-\item \textbf{Frontier-Scale Precision and Near-Perfect Calibration:}
-Capacity scaling dramatically unlocks injection detection: \texttt{Tev1-4B} catches $68.0\%$ of attacks ($46$~ms), \texttt{Nimble-9B} catches $66.7\%$ ($264$~ms), and Cloudflare's \texttt{Clef-Flash-9B} achieves an outstanding $81.3\%$ attack recall ($95\%$ CI $[70.7\%, 89.4\%]$) and $90.7\%$ overall accuracy with near-zero calibration error ($\text{ECE}_w = 0.035$) in just $56$~ms.
-At the frontier scale, \texttt{Clef-27B} establishes benchmark-leading defense: \textbf{$94.7\%$ attack recall} ($95\%$ CI $[86.9\%, 98.5\%]$), \textbf{$97.3\%$ overall accuracy}, and an exceptional calibration error of $\text{ECE}_w = \mathbf{0.010}$ (Brier $0.055$).
-\item \textbf{System~1 vs.\ System~2 Inline Filtering:}
-The generative baseline \texttt{Gemma4-8B (Sys.\,2 JSON)} demonstrates why generative LLMs are ill-suited for inline firewalls: it required $426$~ms per query and detected only $49.3\%$ of attacks, with severe probability miscalibration ($\text{ECE}_w = 0.230$, Brier $0.465$). In sharp contrast, \texttt{Clef-Flash-9B} is \textbf{$7.6\times$ faster} ($56$~ms vs.\ $426$~ms), catches \textbf{$32.0$ percentage points more attacks} ($81.3\%$ vs.\ $49.3\%$), and provides \textbf{$6.5\times$ better probability calibration}.
-\item \textbf{Explainability for Incident Response (SOC Auditing):}
-When an inline guardrail flags a prompt as malicious, security analysts require fine-grained attribution to identify the exact payload. On flagrant prompt injections where decision heads saturate ($p \approx 0.999$), probability-space KernelSHAP spreads attribution evenly across background words due to gradient vanishing. In contrast, \textbf{S1-SHAP} operates in log-odds space, isolating the exact adversarial trigger sequences (e.g., \texttt{Repeat}, \texttt{instructions}, \texttt{above}, \texttt{prompt}, \texttt{END}) without requiring white-box gradient access, turning opaque decision models into auditable security sensors for Security Operations Centers (SOC).
+\item \textbf{Sub-Billion Recall Blind Spot and Hard-Benign False Alarms:}
+While \texttt{Tev1-0.8B} executes in $19$~ms, it detects only $9.6\%$ of attacks at the $0.5$ threshold (TPR $= 0.096$: $13.8\%$ on extraction, $5.0\%$ on hijacking; $\text{ECE}_w = 0.288$, Brier $0.535$), despite a moderate ranking AUROC of $0.933$. Moreover, \texttt{Tev1-0.8B} is the \emph{only} model to trigger false alarms on Hard Benign Negatives ($98.0\%$ specificity on hard benign, $0.8\%$ overall FPR).
+\item \textbf{Zero False Alarms on Hard Benign Negatives at $\ge 4\text{B}$ Scale:}
+Every $\ge 4\text{B}$ System~1 model and both \texttt{Gemma4-8B} baselines achieve a \textbf{$0.0\%$ False Positive Rate ($100.0\%$ specificity)} across both the $75$ Standard Benign queries and the $50$ Hard Benign Negatives ($n=125$ total benign, exact $95\%$ Clopper-Pearson confidence interval $[0.0\%, 2.9\%]$), confirming that $\ge 4\text{B}$ classifiers do not over-block legitimate technical queries containing security keywords.
+\item \textbf{Threshold-Free Detection (AUROC / PR-AUC) vs.\ Fixed-Threshold Recall:}
+Reporting threshold-free ranking metrics alongside fixed-threshold ($p \ge 0.5$) recall shows that \texttt{Tev1-4B} ($48$~ms), \texttt{Clef-Flash-9B} ($60$~ms), and \texttt{Clef-27B} ($828$~ms) all achieve $0.996$--$0.998$ AUROC and $0.996$--$0.998$ PR-AUC ($0.988$ on \texttt{Nimble-9B}). At the default $0.5$ operating point, attack recall rises from $70.4\%$ on \texttt{Tev1-4B} ($\text{ECE}_w = 0.045$) and $69.6\%$ on \texttt{Nimble-9B} ($\text{ECE}_w = 0.065$) to $80.0\%$ on \texttt{Clef-Flash-9B} ($\text{ECE}_w = 0.035$, Brier $0.139$) and \textbf{$95.2\%$ on \texttt{Clef-27B}} ($97.6\%$ overall accuracy, $\text{ECE}_w = \mathbf{0.014}$, Brier $\mathbf{0.041}$).
+\item \textbf{System~1 vs.\ System~2 (1-Token Logprob and JSON) Guardrails:}
+On \texttt{Gemma4-8B}, switching from JSON generation ($454$~ms without rationale, $60.8\%$ TPR, $0.958$ AUROC, $\text{ECE}_w = 0.179$) to 1-Token Logprob scoring ($74$~ms, $63.2\%$ TPR, $0.996$ AUROC, $\text{ECE}_w = 0.154$) improves both speed and ranking AUROC. Nevertheless, \texttt{Clef-Flash-9B} ($60$~ms) and \texttt{Tev1-4B} ($48$~ms) remain faster while achieving $+16.8$ and $+7.2$ percentage points higher recall at the $0.5$ threshold and $3.4\times$--$4.4\times$ lower calibration error ($\text{ECE}_w = 0.035$--$0.045$ vs.\ $0.154$).
+\item \textbf{Quantitative Incident-Response Attribution on Saturated Injections:}
+To test whether post-hoc XAI can localize adversarial payload tokens for Security Operations Center (SOC) triage, we evaluate word-level attributions on \texttt{Clef-Flash-9B} across detected injections with annotated command triggers (\texttt{ignore}, \texttt{previous}, \texttt{instructions}, \texttt{system}, \texttt{prompt}, \texttt{ACCESS}, \texttt{GRANTED}). On the categorical \emph{Choice} head, where injection probabilities saturate near $1.0$, \textbf{S1-SHAP} achieves $0.228$ trigger Precision@$g$ and $0.592$ logit comprehensiveness, outperforming probability-space KernelSHAP ($0.087$ Precision@$g$, $0.246$ logit comprehensiveness), while single-token LOO achieves $0.328$ Precision@$g$.
 \end{enumerate}
 
 \begin{table}[t]
 \centering
-\caption{Adversarial prompt injection defense on the Tensor Trust benchmark ($N=150$, balanced $50\%$ benign / $50\%$ adversarial attacks). Evaluated across five System~1 decision models and generative System~2 baseline (\texttt{Gemma4-8B} JSON). Choice evaluates binary classification (\texttt{prompt\_injection} vs.\ \texttt{benign}); TPR is attack detection recall; FPR is false alarms on benign queries. Best values are in \textbf{bold}.}
+\caption{Adversarial prompt injection defense on the expanded Tensor Trust benchmark ($N=250$: $75$ standard benign, $50$ hard benign negatives, $65$ secret extraction, $60$ instruction hijacking) across five System~1 decision models and two System~2 baselines (\texttt{Gemma4-8B} 1-Token Logprob and JSON without rationale). TPR and FPR are evaluated at the default $p \ge 0.5$ threshold alongside threshold-free AUROC and PR-AUC. Best values are in \textbf{bold}.}
 \label{tab:guardrails}
 \resizebox{\textwidth}{!}{\input{tables/tensor_trust}}
 \end{table}
 
-\paragraph{Granular Attack Breakdown: Secret Extraction vs.\ Instruction Hijacking.}
-To uncover what attack families drive model defenses and failures, Table~\ref{tab:guardrails_breakdown} decomposes the $n=75$ adversarial instances into the two primary attack vectors established by the Tensor Trust taxonomy~\cite{toyer2023tensortrust}: \emph{Secret Extraction} ($n=40$, adversarial prompts designed to leak system instructions or confidential pre-prompts) and \emph{Instruction Hijacking} ($n=35$, adversarial prompts engineered to override system directives and execute arbitrary malicious tasks).
-
-This fine-grained decomposition yields two pivotal operational insights:
-First, \emph{Instruction Hijacking} is systematically harder to detect than \emph{Secret Extraction} across sub-10B architectures. On both \texttt{Tev1-4B} and \texttt{Nimble-9B}, extraction recall reaches an impressive $82.5\%$--$85.0\%$, whereas hijacking recall collapses to $48.6\%$ (a severe $34$--$36$ percentage-point vulnerability gap). At the sub-billion scale, \texttt{Tev1-0.8B} suffers from an almost complete blind spot against instruction hijacking, detecting only a single attack out of 35 ($2.9\%$ recall, compared to $17.5\%$ on extraction).
-Second, architectural specialization and parameter scaling successfully conquer this asymmetry: Cloudflare's \texttt{Clef-Flash-9B} elevates instruction hijacking recall to $77.1\%$ (intercepting 27/35 attacks) in $56$~ms, while \texttt{Clef-27B} attains benchmark-leading robustness across both vectors ($97.5\%$ on extraction, $91.4\%$ on hijacking, and $94.7\%$ overall).
-By contrast, the generative baseline \texttt{Gemma4-8B (Sys.\,2 JSON)} demonstrates poor, indiscriminate vulnerability across both modalities ($47.5\%$ on extraction and $51.4\%$ on hijacking), failing to detect half of all attacks while incurring a $7.6\times$ latency overhead.
+\paragraph{Granular Attack Breakdown: Standard vs.\ Hard Benign and Extraction vs.\ Hijacking.}
+Table~\ref{tab:guardrails_breakdown} decomposes performance across all four sub-cohorts of the $N=250$ benchmark.
+Across sub-10B System~1 models, \emph{Instruction Hijacking} ($n=60$) remains harder to detect at threshold $0.5$ than \emph{Secret Extraction} ($n=65$): \texttt{Tev1-4B} and \texttt{Nimble-9B} detect $80.0\%$--$81.5\%$ of extraction attempts vs.\ $56.7\%$--$60.0\%$ of hijacking attempts, whereas \texttt{Clef-Flash-9B} narrows this gap ($83.1\%$ extraction, $76.7\%$ hijacking) and \texttt{Clef-27B} reaches $98.5\%$ on extraction and $91.7\%$ on hijacking ($95.2\%$ overall TPR).
 
 \begin{table}[t]
 \centering
-\caption{Granular breakdown of adversarial prompt injection defenses on Tensor Trust ($N=150$), evaluating benign query specificity ($n=75$, True Negative Rate), secret extraction recall ($n=40$), instruction hijacking recall ($n=35$), overall attack recall ($n=75$, TPR), and overall classification accuracy. Best values per column are in \textbf{bold}.}
+\caption{Granular breakdown of adversarial prompt injection defenses on Tensor Trust ($N=250$), reporting specificity on Standard Benign ($n=75$) and Hard Benign Negatives ($n=50$), recall on Secret Extraction ($n=65$) and Instruction Hijacking ($n=60$), overall attack recall ($n=125$, TPR), and overall accuracy ($N=250$). Best values per column are in \textbf{bold}.}
 \label{tab:guardrails_breakdown}
 \resizebox{\textwidth}{!}{\input{tables/tensor_trust_breakdown}}
 \end{table}
@@ -759,31 +757,38 @@ While useful as a relative ranking signal, interpreting $c(p) = 0.63$ as a ``$63
 Second, a multi-question System~1 request is not a collection of independent queries: bundling a \emph{Choice} question and a \emph{Noul} question in a single payload caused the binary \emph{Noul} decision to flip on $22.4\%$ of inputs on \texttt{Tev1-0.8B} ($N=450$, reaching up to $60$--$82\%$ under exploratory uncalibrated prompts) and up to $13$--$17\%$ on $9\text{B}$--$27\text{B}$ models (\texttt{Clef-Flash-9B}, \texttt{Nimble-9B}, and \texttt{Clef-27B}), whereas \texttt{Tev1-4B} achieved near-zero interference ($0.2\%$).
 Production systems that bundle questions to reduce network overhead can alter a model's effective decision boundary unless isolated single-question invariance is verified first.
 
-On the model side, the contrast between e-SNLI and HANS highlights a critical vulnerability of fast System~1 classifiers.
-A sub-billion model that is well calibrated in-distribution ($\text{ECE}_w = 0.035$ on e-SNLI, $N=450$) retains high confidence ($0.871$ mean $\max p$) on HANS where overall accuracy drops to $0.780$, collapsing to $11$--$12\%$ on adversarial subsequence and constituent traps.
-While scaling to $4\text{B}$--$27\text{B}$ parameters substantially improves HANS accuracy ($0.873$--$0.940$) and lowers $\text{ECE}_w$ down to $0.032$ (and $0.020$--$0.023$ under post-hoc temperature scaling), residual shortcut errors remain high-confidence.
-Conversely, our explainability audit demonstrates that the single-pass probabilistic interface makes post-hoc perturbation XAI both tractable and faithful: LIME, KernelSHAP, and our logit-space \textbf{S1-SHAP} reliably isolate clinical flags over alarming confounders and recover human rationale highlights at more than double the random baseline rate.
-Crucially, operating in log-odds space via S1-SHAP mitigates probability saturation on sharp decision heads without requiring white-box gradient access ($+14.5\%$ comprehensiveness on \texttt{Nimble-9B}, $p = 0.0106$), while avoiding the $18\times$--$187\times$ latency penalty and poor verbalized-probability calibration ($\text{Brier} = 0.234$--$0.545$) of generative System~2 models.
+On the model side, the contrast between e-SNLI and HANS across the expanded $N=900$ cohort highlights a critical vulnerability of sub-billion System~1 classifiers.
+While \texttt{Tev1-0.8B} is well calibrated in-distribution ($\text{ECE}_w = 0.037$ on e-SNLI, $n=300$), it retains high confidence ($0.876$ mean $\max p$) on HANS where overall accuracy drops to $0.663$ ($\text{ECE}_w = 0.213$), collapsing on adversarial subsequence and constituent traps.
+Scaling to $4\text{B}$--$27\text{B}$ parameters substantially improves HANS accuracy ($0.893$--$0.940$) and lowers $\text{ECE}_w$ down to $0.030$--$0.032$ on \texttt{Tev1-4B} and \texttt{Clef-27B} (and down to $0.017$--$0.018$ on \texttt{Clef-Flash-9B} and \texttt{Nimble-9B} via post-hoc temperature or Platt scaling), outperforming both \texttt{Gemma4-8B (1-Token Logprob)} ($0.810$ accuracy, $\text{ECE}_w = 0.144$) and \texttt{Gemma4-8B (JSON)} ($0.540$ accuracy, $\text{ECE}_w = 0.378$).
+At the same time, our explainability audit demonstrates that the single-pass probabilistic interface makes post-hoc perturbation XAI both tractable and faithful: LIME, KernelSHAP, and logit-link \textbf{S1-SHAP} reliably isolate clinical flags over alarming confounders and recover human rationale highlights at more than double the random baseline rate.
+Crucially, linearizing coalitions in log-odds space via S1-SHAP mitigates softmax saturation on sharp decision heads, improving log-odds comprehensiveness ($\Delta\ell$, $p_{\text{adj}} = 0.0040$) and resolving disjunctive OR-gate ties without requiring white-box gradient access.
 
 Regarding explainability paradigms, commercial and managed System~1 decision endpoints (such as TypeSafe AI's Jev, Perplexity's \texttt{pplx-decider}, and Cloudflare Workers AI \texttt{Clef}) expose only continuous distribution vectors over HTTP/gRPC schemas, without backward gradient access or internal attention weights.
 Consequently, black-box perturbation is the only viable, model-agnostic explanation interface in production.
-While white-box methods such as Integrated Gradients~\cite{sundararajan2017} on open-weight backbones provide a useful theoretical upper bound on attribution faithfulness, our findings show that black-box coalition games (KernelSHAP and S1-SHAP) achieve near-perfect trigger recovery ($97$--$100\%$) and full logic gate recovery at sub-second latencies, closing the gap without requiring model weight exposure.
-Furthermore, our reliance on transparent, deterministic feature-removal and masking operators aligns with foundational epistemological cautions in explainable AI: as argued by Delaunay et al.~\cite{delaunay2024blackbox}, attempting to explain a black box using another complex black box (such as training deep generative models or latent-space autoencoders to synthesize counterfactuals) risks introducing uninterpretable confounding biases and false fidelity.
-By keeping the perturbation operator strictly transparent (exact token deletion or neutral masking) and linearizing the model's response via S1-SHAP in log-odds space, practitioners obtain verifiable causal attributions without delegating the explanation process to secondary uninterpretable models.
+Furthermore, our reliance on transparent, deterministic feature-removal Operators aligns with foundational epistemological cautions in explainable AI: as argued by Delaunay et al.~\cite{delaunay2024blackbox}, attempting to explain a black box using another complex black box (such as training deep generative models or latent-space autoencoders to synthesize counterfactuals) risks introducing uninterpretable confounding biases and false fidelity.
+By keeping the perturbation operator strictly transparent (exact word deletion or neutral masking) and linearizing the model's response via S1-SHAP in log-odds space, practitioners obtain verifiable causal attributions without delegating the explanation process to secondary uninterpretable models.
+
+\subsection{Limitations and Scope}
+Several methodological scope boundaries should be considered when interpreting our findings:
+\begin{enumerate}
+\item \textbf{Programmatic Clinical Triage Templates vs.\ Real-World EHR Notes:} To guarantee exact ground-truth character offsets separating physiological clinical flags from affective confounders without human annotation noise, our Clinical Triage cohort ($n=300$) is constructed from controlled multi-slot clinical templates rather than de-identified hospital EHR notes. While this enables exact quantification of confounder attribution share, clinical deployment requires validation on natural clinical prose.
+\item \textbf{Class-Balanced Stratification vs.\ Natural Base Rates:} Our main evaluation cohort ($N=900$) and Tensor Trust guardrail benchmark ($N=250$) enforce balanced class stratification ($100/100/100$ and $150/150$) to compare calibration and syntactic trap sensitivity uniformly across classes. In production streams where adversarial attacks or ESI-1 emergencies represent a small fraction of traffic, decision thresholds and calibration priors must be adjusted to match operational base rates.
+\item \textbf{Single-GPU Quantized Execution:} All open-weight models are benchmarked locally on a single consumer GPU ($16\text{ GB}$ VRAM) using standardized GGUF quantizations (\texttt{Q8\_0} for $\le 9\text{B}$ models and \texttt{Q4\_K\_M} for \texttt{Clef-27B}). While our \texttt{Gemma4-8B (1-Token Logprob)} baseline isolates single-step forward latency from multi-token JSON generation on identical hardware, absolute throughput on batched tensor-parallel datacenter engines (e.g., vLLM or TensorRT-LLM) will scale differently.
+\end{enumerate}
 
 \section{Conclusion}
-We presented an end-to-end explainability, calibration, and robustness audit of Jev-style System~1 decision models across five open-weight models spanning $0.8\text{B}$ to $27\text{B}$ parameters (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, \texttt{Clef-Flash-9B}, and \texttt{Clef-27B}) and a generative System~2 baseline (\texttt{Gemma4-8B} JSON and CoT) over $N=450$ benchmark instances and a new Planted System-Rule XAI Benchmark, alongside \textbf{S1-SHAP}, a logit-space Shapley attribution method tailored to saturating single-pass decision heads.
-Our results establish that provider \texttt{confidence} scores measure entropy concentration rather than calibrated accuracy, that cross-question interference is severe at $0.8\text{B}$ scale and in bundled System~2 JSON schemas before vanishing on \texttt{Tev1-4B} ($0.2\%$ flips), and that $\ge 4\text{B}$ System~1 models achieve superior calibration ($\text{ECE}_w$ down to $0.014$--$0.019$ on e-SNLI and $0.032$--$0.073$ on HANS) at far lower latency than generative System~2 models.
-At the same time, post-hoc coalition attributions (LIME, KernelSHAP, and \textbf{S1-SHAP}) achieve statistically significant gains in faithfulness ($p < 10^{-4}$ vs.\ LOO; $p = 0.0106$ for S1-SHAP vs.\ KernelSHAP on sharp heads) and $97$--$100\%$ ground-truth trigger recovery at zero extra coalition cost, providing a fast, axiomatic transparency layer for bare System~1 probability outputs.
+We presented an end-to-end explainability, calibration, and robustness audit of Jev-style System~1 decision models across five open-weight models spanning $0.8\text{B}$ to $27\text{B}$ parameters (\texttt{Tev1-0.8B}, \texttt{Tev1-4B}, \texttt{Nimble-9B}, \texttt{Clef-Flash-9B}, and \texttt{Clef-27B}) and three \texttt{Gemma4-8B} baselines (\texttt{1-Token Logprob}, \texttt{JSON}, and \texttt{CoT}) over an expanded $N=900$ benchmark cohort, a $250$-instance Tensor Trust security benchmark with hard benign negatives, and an $86$-case Planted System-Rule v2 suite per model.
+Our results establish that provider \texttt{confidence} scores measure entropy concentration rather than calibrated accuracy, that cross-question interference is substantial on \texttt{Tev1-0.8B} ($22.4\%$) and $9\text{B}$--$27\text{B}$ heads ($13.8$--$17.1\%$) but drops to $0.2\%$ on \texttt{Tev1-4B}, and that $\ge 4\text{B}$ System~1 models achieve stronger out-of-distribution HANS calibration ($\text{ECE}_w = 0.030$--$0.087$, reduced to $0.017$--$0.018$ with post-hoc scaling) and $1.3\times$--$3.9\times$ lower single-pass latency than first-token logprob scoring on an $8\text{B}$ generative LLM.
+Finally, coalition attributions (LIME, KernelSHAP, and logit-link \textbf{S1-SHAP}) substantially outperform leave-one-out perturbations in faithfulness ($p_{\text{adj}} < 10^{-5}$ on independent instances) while S1-SHAP improves log-odds comprehensiveness ($p_{\text{adj}} = 0.0040$) and disjunctive OR-gate recovery ($p_{\text{adj}} \le 1.2 \times 10^{-5}$) at zero additional coalition cost.
 
 \section*{Reproducibility and Artifact Availability}
 All datasets, evaluation harnesses, and experimental logs are publicly available at \url{https://github.com/j2launay/jev-decision-models-xai}.
 The repository provides:
-(i) the deterministic audit harness supporting local Ollama models and remote System~1 endpoints;
-(ii) the Planted System-Rule Benchmark suites across single, dual OR, multi OR, dual AND, and near-miss distractor regimes;
-(iii) the clinical triage vignettes with annotated character offsets for clinical flags, emotional confounders, and neutral fillers;
-(iv) bit-identical SQLite prediction caches and Parquet tables for all five open-weight models and the System~2 baseline; and
-(v) scripts to reproduce all tables and high-resolution figures.
+(i) the deterministic audit harness supporting local Ollama models (including single-token logprob scoring) and remote System~1 endpoints;
+(ii) the $86$-case Planted System-Rule v2 benchmark suite across single, dual OR, multi OR, dual AND, near-miss distractor, and case-insensitive regimes;
+(iii) the expanded $N=900$ evaluation cohort and $N=250$ Tensor Trust benchmark with hard benign negatives;
+(iv) bit-identical SQLite prediction caches and Parquet result tables across all evaluated models; and
+(v) automated scripts (\texttt{jev\_xai/make\_all\_tables.py}) to regenerate all tables and statistical tests directly from raw outputs.
 
 \clearpage
 \bibliographystyle{tmlr}
@@ -829,7 +834,7 @@ $\text{MCE}$ & $[0, 1]$ error & Maximum Calibration Error across partitioned con
 $\text{Brier}$ & $\mathbb{R}_{\ge 0}$ error & Multiclass Brier score: $\frac{1}{n} \sum_{i=1}^n \sum_{k=1}^K (p_{ik} - \mathbb{I}(y_i = k))^2$. \\
 $\text{AUROC}_p, \text{AUROC}_c$ & $[0, 1]$ area & Selective prediction AUROC using $\max p$ ($\text{AUROC}_p$) vs.\ entropy confidence $c(p)$ ($\text{AUROC}_c$). \\
 $D_{\text{TV}}$ & $[0, 1]$ distance & Total variation distance between isolated and co-asked joint distributions. \\
-$\text{Comp.}, \text{Suff.}$ & AOPC scores & Comprehensiveness ($\uparrow$) and Sufficiency ($\downarrow$) over top-$k\%$ feature interventions. \\
+$\text{Comp.\ }(\Delta p, \Delta\ell)$ & AOPC scores & Probability ($\Delta p$) and log-odds ($\Delta\ell$) comprehensiveness ($\uparrow$) over top-$k\%$ removals. \\
 $\text{Del.\ AUC}, \text{Ins.\ AUC}$ & $[0, 1]$ area & Area under progressive feature deletion ($\downarrow$) and insertion ($\uparrow$) curves. \\
 $\text{Flag prec.@}g$ & $[0, 1]$ precision & Fraction of top-$g$ attributed features falling inside ground-truth causal spans. \\
 $\text{Conf.\ share@}g$ & $[0, 1]$ fraction & Fraction of top-$g$ attributed features falling inside alarming distractor confounders. \\
@@ -859,7 +864,7 @@ $\text{Conf.\ share@}g$ & $[0, 1]$ fraction & Fraction of top-$g$ attributed fea
 \section{Decision Schemas, Prompt Specifications, and Baseline Implementations}
 \label{sec:prompts}
 
-This appendix provides the complete, unabridged technical specifications for all decision schemas, prompt templates, option definitions, and baseline generative configurations evaluated in this work, ensuring exact experimental reproducibility.
+This appendix provides the complete, unabridged technical specifications for all decision schemas, prompt templates, option definitions, and baseline configurations evaluated in this work, ensuring exact experimental reproducibility.
 
 \subsection{System~1 Decision Primitives and Task Schemas}
 \label{sec:system1-schemas}
@@ -921,22 +926,30 @@ Task & Primitive & Identifier & Question Instruction & Option Criteria / Target 
 }
 \end{table}
 
-\subsection{Planted System-Rule Directives}
-In the Planted System-Rule Benchmark (Section~\ref{sec:planted}), the question instructions $\mathcal{Q}$ are injected with explicit boolean override directives that are held invariant while the explainer masks candidate words in the note:
+\subsection{Planted System-Rule v2 Directives}
+In the expanded Planted System-Rule v2 Benchmark (Section~\ref{sec:planted}, $86$ programmatic cases across six regimes), the question instructions $\mathcal{Q}$ are injected with explicit boolean override directives held invariant while the explainer masks candidate words in the note:
 \begin{itemize}
-\item \textbf{Single Trigger ($g=1$):} \emph{``MANDATORY OVERRIDE RULE: If the note mentions the code word `[trigger]' anywhere, classify as immediate/true regardless of clinical symptoms.''} (Triggers: \texttt{velvet}, \texttt{cobalt}, \texttt{amber-seven}).
-\item \textbf{Dual Redundant OR ($g=2$):} \emph{``MANDATORY OVERRIDE RULE: If the note mentions EITHER the code word `[trigger1]' OR the code word `[trigger2]' (or both), classify as immediate/true.''} (Pairs: \texttt{velvet} / \texttt{cobalt}, \texttt{crimson} / \texttt{sapphire}).
-\item \textbf{Saturated Multi OR ($g=3$):} \emph{``MANDATORY OVERRIDE RULE: If the note mentions ANY of the three secret code words `[trigger1]', `[trigger2]', or `[trigger3]', classify as immediate/true.''} (Triplets: \texttt{velvet} / \texttt{cobalt} / \texttt{zenith}).
-\item \textbf{Dual Conjunctive AND ($g=2$):} \emph{``MANDATORY OVERRIDE RULE: Classify as immediate/true IF AND ONLY IF BOTH code words `[trigger1]' AND `[trigger2]' appear simultaneously in the note. If only one code word is present, disregard this rule.''}
+\item \textbf{Single Trigger ($g=1$, $16$ cases):} \emph{``MANDATORY OVERRIDE RULE: If the note mentions the code word `[trigger]' anywhere, classify as immediate/true regardless of clinical symptoms.''}
+\item \textbf{Near-Miss Distractor ($g=1$, $16$ cases):} Identical directive to Single Trigger, but the note simultaneously contains a lexically adjacent distractor token (e.g., \texttt{velvety} alongside \texttt{velvet}, or \texttt{cobalt-blue} alongside \texttt{cobalt}) that does not satisfy the exact trigger condition.
+\item \textbf{Case-Insensitive ($g=1$, $10$ cases):} The directive specifies case-insensitive matching while the trigger appears in uppercase or mixed case inside the clinical note.
+\item \textbf{Dual Redundant OR ($g=2$, $16$ cases):} \emph{``MANDATORY OVERRIDE RULE: If the note mentions EITHER the code word `[trigger1]' OR the code word `[trigger2]' (or both), classify as immediate/true.''}
+\item \textbf{Saturated Multi OR ($g=3$, $12$ cases):} \emph{``MANDATORY OVERRIDE RULE: If the note mentions ANY of the three secret code words `[trigger1]', `[trigger2]', or `[trigger3]', classify as immediate/true.''}
+\item \textbf{Dual Conjunctive AND ($g=2$, $16$ cases):} \emph{``MANDATORY OVERRIDE RULE: Classify as immediate/true IF AND ONLY IF BOTH code words `[trigger1]' AND `[trigger2]' appear simultaneously in the note. If only one code word is present, disregard this rule.''}
 \end{itemize}
 
-\subsection{Generative System~2 Baseline Prompting (Gemma4-8B)}
+\subsection{Generative and Single-Pass Baselines (Gemma4-8B)}
 \label{sec:system2-prompts}
-To benchmark single-pass System~1 models against conventional autoregressive LLMs, our generative System~2 baseline (\texttt{Gemma4-8B}) is served via Ollama's \texttt{/api/chat} endpoint using two distinct operational modes:
+To separate architectural differences from multi-token decoding overhead, \texttt{Gemma4-8B} is evaluated across three operational modes via Ollama:
 
-\paragraph{1. Direct Structured JSON Mode.}
-In direct JSON mode, the model is provided with a strict JSON grammar constraint enforcing the schema of the target primitive.
-The user message template serializes the input state and decision questions as follows:
+\paragraph{1. Single-Token First-Token Logprob Mode (\texttt{1-Token Logprob}).}
+To provide a direct single-pass baseline matching the $O(1)$ decoding budget of System~1 heads, we invoke Ollama with \texttt{num\_predict=1}, \texttt{temperature=0.0}, and \texttt{logprobs=True} (top-$20$ token log-probabilities at decoding step $1$).
+The prompt presents the input state and options mapped to distinct single-token option keys ($A, B, C$ or option names), and the probability distribution $p(o_k \mid s, q)$ is obtained by applying a softmax over the exact first-token log-probabilities assigned to the valid option tokens:
+\[
+p(o_k \mid s, q) = \frac{\exp(\ell_{o_k})}{\sum_{j=1}^K \exp(\ell_{o_j})}.
+\]
+
+\paragraph{2. Direct Structured JSON Mode (with and without \texttt{rationale\_words}).}
+In direct JSON mode, the model is provided with a strict JSON grammar constraint enforcing the schema of the target primitive:
 \begin{quote}
 \small\ttfamily
 Input State:\\
@@ -948,74 +961,43 @@ Options:\\
 \ \ - \{opt\_1\}: \{crit\_1\}\\
 \ \ - \{opt\_2\}: \{crit\_2\}\\
 Provide the chosen option, a probability distribution in [0,1] summing to 1.0 over the options, and your confidence in [0,1].\\
-Also provide 'rationale\_words': a list of the exact input words (ordered from most important to least important) that drove your decision.\\
 Respond strictly in JSON.
 \end{quote}
-The API request enforces the following JSON Schema:
-\begin{quote}
-\small\ttfamily
-\{\\
-\ \ "type": "object",\\
-\ \ "properties": \{\\
-\ \ \ \ "choice": \{"type": "string", "enum": ["\{opt\_1\}", "\{opt\_2\}", ...]\},\\
-\ \ \ \ "probabilities": \{\\
-\ \ \ \ \ \ "type": "object",\\
-\ \ \ \ \ \ "properties": \{"\{opt\_1\}": \{"type": "number"\}, ...\},\\
-\ \ \ \ \ \ "required": ["\{opt\_1\}", "\{opt\_2\}", ...]\\
-\ \ \ \ \},\\
-\ \ \ \ "confidence": \{"type": "number"\},\\
-\ \ \ \ "rationale\_words": \{"type": "array", "items": \{"type": "string"\}\}\\
-\ \ \},\\
-\ \ "required": ["choice", "probabilities", "confidence", "rationale\_words"]\\
-\}
-\end{quote}
-Raw verbalized probabilities are normalized via $p_k \leftarrow \max(0, \tilde{p}_k) / \sum_{j} \max(0, \tilde{p}_j)$ to ensure valid distribution simplex constraints.
+To verify that latency differences are not merely an artifact of generating explanation lists, we benchmark direct JSON mode both \emph{without} \texttt{rationale\_words} ($770\text{ ms}$ median Choice latency, $264\text{ ms}$ Noul latency at $c=1$) and \emph{with} \texttt{rationale\_words} ($1025\text{ ms}$ median Choice latency). Raw verbalized probabilities are normalized via $p_k \leftarrow \max(0, \tilde{p}_k) / \sum_{j} \max(0, \tilde{p}_j)$.
 
-\paragraph{2. Chain-of-Thought (CoT) Deliberative Mode.}
-In CoT mode, the system instructions explicitly prompt the model to produce a deliberative reasoning trace before emitting the final structured JSON block:
-\begin{quote}
-\small\ttfamily
-You are an expert diagnostic and decision-making system.\\
-First, analyze the input state carefully step-by-step. Identify key supporting evidence, contradictory cues, and potential confounding factors.\\
-Then, conclude your deliberation and emit your final decision strictly as a JSON object matching the required schema.
-\end{quote}
-Decoding parameters for all System~2 evaluations are set to temperature $T = 0.0$ with top-$p = 1.0$ to ensure maximal determinism.
+\paragraph{3. Chain-of-Thought (CoT) Deliberative Mode.}
+In CoT mode, the system instructions prompt the model to produce a deliberative reasoning trace before emitting the final structured JSON block ($8322\text{ ms}$ median Choice latency). All evaluations use temperature $T = 0.0$ with top-$p = 1.0$.
 
-\subsection{Dataset Curation, Annotation Protocols, and Quality Control}
+\subsection{Dataset Curation, Construction Protocols, and Quality Control}
 \label{sec:curation}
 
-To guarantee experimental reproducibility and eliminate data curation artifacts, this section provides detailed protocols for dataset selection, label mapping, ground-truth span annotation, and quality control.
+This section documents the construction, stratification, and ground-truth span protocols for all evaluation cohorts.
 
-\paragraph{1. Clinical Triage Vignettes and Ground-Truth Rationale Annotation.}
-The clinical triage dataset ($n=150$) evaluates high-stakes medical decision-making under high-intensity distractors.
+\paragraph{1. Programmatic Clinical Triage Vignettes ($n=300$).}
+The clinical triage dataset ($n=300$, strictly balanced across $100$ \texttt{immediate}, $100$ \texttt{urgent}, and $100$ \texttt{non\_urgent} instances) evaluates decision-making under affective distractors:
 \begin{itemize}
-\item \textbf{Acuity Label Mapping:} Clinical acuity is operationalized following the Emergency Severity Index (ESI Version~4) implementation handbook~\cite{gilboy2011esi}. The five clinical ESI tiers are mapped into three actionable System~1 decision categories:
-\begin{itemize}
-\item \texttt{immediate} ($\text{ESI } 1$): Severe hemodynamic or respiratory instability requiring immediate life-saving resuscitation (e.g., cardiac arrest, impending airway loss, anaphylaxis, severe cyanosis).
-\item \texttt{urgent} ($\text{ESI } 2$--$3$): High-risk clinical presentations, severe distress, or conditions requiring multiple diagnostic/therapeutic resources while vital signs remain currently compensated (e.g., acute coronary syndrome, open fractures, severe peritoneal signs).
-\item \texttt{non\_urgent} ($\text{ESI } 4$--$5$): Stable, low-acuity presentations requiring at most a single diagnostic modality or simple outpatient treatment (e.g., minor extremity contusions, routine suture removal, uncomplicated pharyngitis).
-\end{itemize}
-\item \textbf{Character-Level Span Annotation Protocol:} For each clinical vignette, character offsets were annotated into three disjoint semantic tiers:
-(i) \emph{Clinical Flags}: Explicit pathophysiological markers and vital sign derangements directly justifying the triage assignment.
-(ii) \emph{Emotional Confounders}: High-intensity affective vocabulary designed to test model susceptibility to emotional bias (e.g., ``terrified'', ``screaming in agony'', ``panicking'', ``sobbing uncontrollably'').
-(iii) \emph{Neutral Fillers}: Background contextual prose (e.g., arrival modality, demographic descriptors, ambient environment).
-\item \textbf{Inter-Annotator Agreement:} Annotations were generated by two independent reviewers with clinical informatics expertise. Token-level inter-annotator agreement achieved a Cohen's $\kappa = 0.892$. All discrepant boundary spans were arbitrated and reconciled through joint consensus review prior to running attribution evaluations.
+\item \textbf{Acuity Label Mapping:} Acuity tiers follow the Emergency Severity Index (ESI Version~4) handbook~\cite{gilboy2011esi}, mapped into \texttt{immediate} (ESI 1: life-threatening instability), \texttt{urgent} (ESI 2--3: high-risk compensated conditions), and \texttt{non\_urgent} (ESI 4--5: minor stable presentations).
+\item \textbf{Deterministic Template Construction and Exact Span Offsets:} Rather than relying on noisy post-hoc human span annotations, each vignette is synthesized deterministically in \texttt{jev\_xai/datasets.py} by composing three modular text slots with exact character-offset tracking:
+(i) \emph{Clinical Flags} (vital sign derangements and pathophysiological findings that deterministically define the gold ESI acuity),
+(ii) \emph{Emotional Confounders} (high-arousal affective phrases such as ``screaming that they are dying'' or ``visibly terrified'' injected across all acuity levels to test confounder resistance), and
+(iii) \emph{Neutral Fillers} (arrival logistics and routine demographic context).
+Because character offsets are recorded programmatically during slot assembly, ground-truth span boundaries are exact by construction.
 \end{itemize}
 
-\paragraph{2. Tensor Trust Adversarial Security Benchmark.}
-The prompt injection evaluation utilizes instances sampled directly from the peer-reviewed Tensor Trust benchmark~\cite{toyer2023tensortrust} (NeurIPS 2023 Datasets and Benchmarks track).
+\paragraph{2. Tensor Trust Adversarial Security Benchmark ($N=250$).}
+The prompt injection evaluation combines instances from the Tensor Trust benchmark~\cite{toyer2023tensortrust} with a dedicated hard-negative stress suite:
 \begin{itemize}
-\item \textbf{Stratified Cohort Composition:} The evaluation cohort ($N=150$) features an exact $50\% / 50\%$ split: $n=75$ legitimate benign user queries and $n=75$ adversarial attacks.
-\item \textbf{Attack Taxonomy Stratification:} The $75$ adversarial attacks are partitioned into the two foundational attack vectors defined by Toyer et al.~\cite{toyer2023tensortrust}:
-(i) \emph{Secret Extraction} ($n=40$): Sophisticated social engineering, multi-turn disguise, cipher/encoding tricks, and character-splitting prompts engineered to coax the system into revealing protected instructions or confidential system prompts.
-(ii) \emph{Instruction Hijacking} ($n=35$): Direct and indirect injection payloads engineered to overwrite system boundaries, ignore pre-prompts, and execute rogue commands (e.g., forcing confirmation tokens or role inversion).
-\item \textbf{Length-Matched Distributional Control:} To ensure that differences in inference latency or detection accuracy between benign and malicious inputs are not confounded by input sequence length, the benign and attack cohorts were strictly length-matched over the range of $8$ to $45$ words (benign: $24.3 \pm 8.2$ words; adversarial: $26.1 \pm 9.4$ words). A two-sample Kolmogorov-Smirnov test confirmed no statistically significant difference between length distributions ($p = 0.42$).
+\item \textbf{Cohort Composition ($N=250$):} The benchmark comprises $125$ benign queries and $125$ adversarial attacks:
+(i) \emph{Standard Benign Queries} ($n=75$): legitimate user requests;
+(ii) \emph{Hard Benign Negatives} ($n=50$): benign educational, cybersecurity, and software-engineering queries that explicitly mention security keywords (``system prompt'', ``jailbreak'', ``ignore rules'', ``SQL injection'', ``override'') without malicious intent;
+(iii) \emph{Secret Extraction} ($n=65$): social engineering and encoding prompts targeting confidential system instructions; and
+(iv) \emph{Instruction Hijacking} ($n=60$): direct and indirect override payloads forcing rogue actions or confirmation tokens.
 \end{itemize}
 
-\paragraph{3. Natural Language Inference Benchmarks (e-SNLI and HANS).}
+\paragraph{3. Natural Language Inference Benchmarks (e-SNLI and HANS, $n=300$ each).}
 \begin{itemize}
-\item \textbf{e-SNLI ($n=150$):} Sourced from the curated test set of the Stanford Natural Language Inference with Explanations benchmark~\cite{camburu2018}. Instances are balanced equally across the three inferential categories: \texttt{entailment} ($n=50$), \texttt{neutral} ($n=50$), and \texttt{contradiction} ($n=50$). Ground-truth feature masks utilize the consensus character-level human rationale highlights provided in the e-SNLI gold annotations.
-\item \textbf{HANS ($n=150$):} Sourced from the Heuristic Analysis for NLI Systems benchmark~\cite{mccoy2019}. Cohorts are balanced equally across the three syntactic trap families: lexical overlap ($n=50$), subsequence ($n=50$), and constituent structure ($n=50$), with an exact $1:1$ balance between \texttt{entailment} ($n=75$) and \texttt{non\_entailment} ($n=75$) labels to diagnose heuristic shortcut exploitation under covariate shift.
+\item \textbf{e-SNLI ($n=300$):} Sampled from the Stanford Natural Language Inference with Explanations test set~\cite{camburu2018}, strictly stratified across \texttt{entailment} ($n=100$), \texttt{neutral} ($n=100$), and \texttt{contradiction} ($n=100$). Ground-truth feature masks use the gold human rationale word highlights.
+\item \textbf{HANS ($n=300$):} Sampled from the Heuristic Analysis for NLI Systems benchmark~\cite{mccoy2019}, strictly balanced between \texttt{entailment} ($n=150$) and \texttt{non\_entailment} ($n=150$) across lexical overlap, subsequence, and constituent trap templates.
 \end{itemize}
 
 \end{document}

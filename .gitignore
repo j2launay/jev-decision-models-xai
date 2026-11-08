@@ -7,6 +7,7 @@ __pycache__/
 # Data & Tokenizers (large files)
 data/raw/*
 !data/raw/tensor_trust_150.jsonl
+!data/raw/tensor_trust_250.jsonl
 data/tokenizers/
 
 # Cache & Scratch
@@ -15,6 +16,8 @@ scratch/
 results/*
 !results/tensor_trust/
 !results/tensor_trust/metrics_summary.json
+!results/tensor_trust_250/
+!results/tensor_trust_250/metrics_summary_250.json
 
 # Temp archives
 tmlr_temp/

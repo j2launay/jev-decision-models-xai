@@ -266,6 +266,164 @@ class System2GenerativeClient:
         return [r for r in results if r is not None], [rt for rt in rats if rt is not None]
 
 
+LETTERS = ("A", "B", "C", "D", "E")
+
+
+class System2LogprobClient:
+    """First-token log-probability classifier using Ollama's `/api/chat` with `num_predict=1, logprobs=True`."""
+
+    def __init__(
+        self,
+        ollama_model: str = "gemma4:latest",
+        label: str = "gemma4-logprob",
+        base_url: str = "http://localhost:11434",
+        concurrency: int = 8,
+        timeout_s: float = 180.0,
+        cache: ResponseCache | None = None,
+    ) -> None:
+        self.ollama_model = ollama_model
+        self.model = label
+        self.base_url = base_url
+        self.concurrency = concurrency
+        self.timeout_s = timeout_s
+        self.cache = cache
+        self.digest = f"system2-logprob-{ollama_model}"
+
+    def _build_logprob_prompt(self, state: dict[str, str], q_name: str, q: ChoiceQuestion | NoulQuestion) -> tuple[str, list[str]]:
+        state_str = "\n".join(f"{k}: {v}" for k, v in state.items())
+        if isinstance(q, ChoiceQuestion):
+            opts = list(q.criteria.keys())
+            opt_lines = "\n".join(f"  {LETTERS[i]}: {k} — {q.criteria[k]}" for i, k in enumerate(opts))
+            letters_str = ", ".join(LETTERS[: len(opts)])
+            prompt = (
+                f"Input State:\n{state_str}\n\n"
+                f"Question: {q.instructions}\nOptions:\n{opt_lines}\n\n"
+                f"Answer with ONLY the single uppercase letter ({letters_str}) corresponding to the correct option:"
+            )
+            return prompt, opts
+        else:
+            crit = q.criteria or {"true": "Yes, true.", "false": "No, false."}
+            prompt = (
+                f"Input State:\n{state_str}\n\n"
+                f"Question: {q.instructions}\nOptions:\n"
+                f"  A: true — {crit.get('true', 'True')}\n"
+                f"  B: false — {crit.get('false', 'False')}\n\n"
+                f"Answer with ONLY the single uppercase letter A (true) or B (false):"
+            )
+            return prompt, ["true", "false"]
+
+    def _call_single_question(
+        self,
+        http_client: httpx.Client,
+        state: dict[str, str],
+        q_name: str,
+        q: ChoiceQuestion | NoulQuestion,
+        use_cache: bool = True,
+    ) -> tuple[ChoiceAnswer | NoulAnswer, float, int, int, bool]:
+        prompt, opts = self._build_logprob_prompt(state, q_name, q)
+        payload = {
+            "model": self.ollama_model,
+            "messages": [{"role": "user", "content": prompt}],
+            "think": False,
+            "stream": False,
+            "logprobs": True,
+            "top_logprobs": 10,
+            "options": {"temperature": 0.0, "num_predict": 1},
+        }
+        ckey = payload_key(self.digest, {"logprob_payload": payload}, sort_keys=False)
+        cached = False
+        if use_cache and self.cache is not None:
+            hit = self.cache.get(ckey)
+            if hit is not None:
+                data, latency_ms = hit
+                cached = True
+            else:
+                hit = None
+        else:
+            hit = None
+
+        if hit is None:
+            t0 = time.perf_counter()
+            resp = http_client.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout_s)
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            resp.raise_for_status()
+            data = resp.json()
+            if use_cache and self.cache is not None:
+                self.cache.put(ckey, self.digest, data, latency_ms)
+
+        # Extract top_logprobs for LETTERS[:len(opts)]
+        letter_map = {LETTERS[i]: i for i in range(len(opts))}
+        logp = np.full(len(opts), -20.0, dtype=float)
+        lp_list = data.get("logprobs", [])
+        if lp_list and isinstance(lp_list, list):
+            top_lps = lp_list[0].get("top_logprobs", [])
+            for entry in top_lps:
+                tok = str(entry.get("token", "")).strip().upper()
+                if tok in letter_map:
+                    idx = letter_map[tok]
+                    logp[idx] = max(logp[idx], float(entry.get("logprob", -20.0)))
+        # Softmax over the candidate option letters
+        z = logp - np.max(logp)
+        exp_z = np.exp(z)
+        probs_arr = exp_z / np.sum(exp_z)
+
+        in_tok = int(data.get("prompt_eval_count") or 0)
+        out_tok = int(data.get("eval_count") or 1)
+
+        if isinstance(q, ChoiceQuestion):
+            prob_dict = {opts[i]: float(probs_arr[i]) for i in range(len(opts))}
+            best_opt = opts[int(np.argmax(probs_arr))]
+            # Compute normalized Shannon entropy confidence like System 1 models
+            k = len(opts)
+            ent = -sum(p * np.log(max(p, 1e-12)) for p in probs_arr)
+            conf = float(1.0 - ent / np.log(k))
+            return ChoiceAnswer(type="choice", choice=best_opt, probabilities=prob_dict, confidence=conf), latency_ms, in_tok, out_tok, cached
+        else:
+            p_true = float(probs_arr[0])
+            return NoulAnswer(type="noul", noul=p_true), latency_ms, in_tok, out_tok, cached
+
+    def decide(self, state: dict[str, str], questions: dict[str, Any], use_cache: bool = True) -> DecisionResult:
+        with httpx.Client(timeout=self.timeout_s) as http_client:
+            return self._decide_with_client(http_client, state, questions, use_cache=use_cache)
+
+    def _decide_with_client(
+        self, http_client: httpx.Client, state: dict[str, str], questions: dict[str, Any], use_cache: bool = True
+    ) -> DecisionResult:
+        answers: dict[str, Any] = {}
+        total_lat = 0.0
+        total_in = 0
+        total_out = 0
+        all_cached = True
+        for q_name, q in questions.items():
+            ans, lat, in_tok, out_tok, cached = self._call_single_question(http_client, state, q_name, q, use_cache=use_cache)
+            answers[q_name] = ans
+            total_lat += lat
+            total_in += in_tok
+            total_out += out_tok
+            all_cached = all_cached and cached
+        return DecisionResult(
+            model=self.model,
+            answers=answers,
+            usage=Usage(input_tokens=total_in, output_tokens=total_out),
+            latency_ms=total_lat,
+            cached=all_cached,
+        )
+
+    def decide_batch(
+        self, states: list[dict[str, str]], questions: dict[str, Any], use_cache: bool = True
+    ) -> list[DecisionResult]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        results: list[DecisionResult | None] = [None] * len(states)
+        with httpx.Client(timeout=self.timeout_s) as http_client:
+            def worker(idx: int) -> None:
+                results[idx] = self._decide_with_client(http_client, states[idx], questions, use_cache=use_cache)
+
+            with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+                list(pool.map(worker, range(len(states))))
+        return [r for r in results if r is not None]
+
+
 def rationale_to_scores(space: FeatureSpace, words: list[str]) -> np.ndarray:
     """Converts an ordered list of LLM self-reported rationale words/phrases into feature scores."""
     scores = np.zeros(space.n_features, dtype=float)

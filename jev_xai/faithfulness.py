@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .attribution import ValueFunction
+from .attribution import ValueFunction, _logit
 from .tasks import HEADS
 
 ERASER_PERCENTS = (1, 5, 10, 20, 50)
@@ -31,6 +31,8 @@ class FaithfulnessResult:
     sufficiency: list[float]
     aopc_comprehensiveness: float
     aopc_sufficiency: float
+    aopc_comprehensiveness_logit: float
+    aopc_sufficiency_logit: float
     deletion_curve: list[float]
     insertion_curve: list[float]
     deletion_auc: float
@@ -48,12 +50,12 @@ def evaluate(vf: ValueFunction, scores: dict[str, np.ndarray], curves: bool = Tr
     ks = k_values(m)
     full = np.ones((1, m), dtype=bool)
     use_head = hasattr(vf, "call_head")
+    eval_steps = list(range(m + 1)) if curves else sorted(set([0, m] + ks))
     if not use_head:
         plan: list[tuple[str, str, int, np.ndarray]] = []
         for head in HEADS:
             order = ranking(scores[head])
-            steps = range(m + 1) if curves else ks
-            for j in steps:
+            for j in eval_steps:
                 deleted = np.ones(m, dtype=bool)
                 deleted[order[:j]] = False
                 inserted = np.zeros(m, dtype=bool)
@@ -68,9 +70,8 @@ def evaluate(vf: ValueFunction, scores: dict[str, np.ndarray], curves: bool = Tr
         lookup = {}
         for h, head in enumerate(HEADS):
             order = ranking(scores[head])
-            steps = list(range(m + 1)) if curves else ks
             head_plan: list[tuple[str, int, np.ndarray]] = []
-            for j in steps:
+            for j in eval_steps:
                 deleted = np.ones(m, dtype=bool)
                 deleted[order[:j]] = False
                 inserted = np.zeros(m, dtype=bool)
@@ -83,21 +84,30 @@ def evaluate(vf: ValueFunction, scores: dict[str, np.ndarray], curves: bool = Tr
                 lookup[(head, kind, j)] = vals[i + 1]
 
     out = {}
+    x_eval = np.array(eval_steps, dtype=float) / max(m, 1)
     for h, head in enumerate(HEADS):
-        comp = [float(p_full_all[h] - lookup[(head, "del", k)]) for k in ks]
-        suff = [float(p_full_all[h] - lookup[(head, "ins", k)]) for k in ks]
-        del_curve = np.array([lookup[(head, "del", j)] for j in range(m + 1)]) if curves else np.array([])
-        ins_curve = np.array([lookup[(head, "ins", j)] for j in range(m + 1)]) if curves else np.array([])
+        p0 = float(p_full_all[h])
+        l0 = float(_logit(np.array([p0]))[0])
+        comp = [float(p0 - lookup[(head, "del", k)]) for k in ks]
+        suff = [float(p0 - lookup[(head, "ins", k)]) for k in ks]
+        comp_logit = [float(l0 - _logit(np.array([lookup[(head, "del", k)]]))[0]) for k in ks]
+        suff_logit = [float(l0 - _logit(np.array([lookup[(head, "ins", k)]]))[0]) for k in ks]
+        del_vals = np.array([lookup[(head, "del", j)] for j in eval_steps])
+        ins_vals = np.array([lookup[(head, "ins", j)] for j in eval_steps])
+        del_curve = del_vals if curves else np.array([])
+        ins_curve = ins_vals if curves else np.array([])
         out[head] = FaithfulnessResult(
-            p_full=float(p_full_all[h]),
+            p_full=p0,
             ks=ks,
             comprehensiveness=comp,
             sufficiency=suff,
             aopc_comprehensiveness=float(np.mean(comp)),
             aopc_sufficiency=float(np.mean(suff)),
+            aopc_comprehensiveness_logit=float(np.mean(comp_logit)),
+            aopc_sufficiency_logit=float(np.mean(suff_logit)),
             deletion_curve=del_curve.tolist(),
             insertion_curve=ins_curve.tolist(),
-            deletion_auc=_auc(del_curve) if curves else float("nan"),
-            insertion_auc=_auc(ins_curve) if curves else float("nan"),
+            deletion_auc=float(np.trapezoid(del_vals, x_eval)),
+            insertion_auc=float(np.trapezoid(ins_vals, x_eval)),
         )
     return out

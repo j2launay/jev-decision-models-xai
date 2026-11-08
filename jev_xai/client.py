@@ -82,15 +82,15 @@ class SystemOneClient:
             "questions": {name: q.model_dump(exclude_none=True) for name, q in questions.items()},
         }
 
-    async def decide(self, state: Any, questions: QuestionSet, use_cache: bool = True) -> DecisionResult:
+    async def decide(self, state: Any, questions: QuestionSet, use_cache: bool = True, preserve_order: bool = False) -> DecisionResult:
         assert self._http is not None and self._sem is not None and self.model_digest is not None
         payload = self._payload(state, questions)
-        key = payload_key(self.model_digest, payload)
+        key = payload_key(self.model_digest, payload, sort_keys=not preserve_order)
         if use_cache and self.cache is not None:
             hit = self.cache.get(key)
             if hit is None:
                 for alt_digest in LEGACY_DIGESTS.get(self.model, ()):
-                    hit = self.cache.get(payload_key(alt_digest, payload))
+                    hit = self.cache.get(payload_key(alt_digest, payload, sort_keys=not preserve_order))
                     if hit is not None:
                         break
             if hit is not None:
@@ -122,9 +122,9 @@ class SystemOneClient:
         raise SystemOneError(f"request failed after {self.max_retries + 1} attempts") from last_error
 
     async def decide_batch(
-        self, states: Sequence[Any], questions: QuestionSet, use_cache: bool = True
+        self, states: Sequence[Any], questions: QuestionSet, use_cache: bool = True, preserve_order: bool = False
     ) -> list[DecisionResult]:
-        return list(await asyncio.gather(*(self.decide(s, questions, use_cache) for s in states)))
+        return list(await asyncio.gather(*(self.decide(s, questions, use_cache, preserve_order) for s in states)))
 
 
 class BlockingSystemOne:
@@ -149,13 +149,13 @@ class BlockingSystemOne:
         assert self.client.model_digest is not None
         return self.client.model_digest
 
-    def decide(self, state: Any, questions: QuestionSet, use_cache: bool = True) -> DecisionResult:
-        return self._run(self.client.decide(state, questions, use_cache))
+    def decide(self, state: Any, questions: QuestionSet, use_cache: bool = True, preserve_order: bool = False) -> DecisionResult:
+        return self._run(self.client.decide(state, questions, use_cache, preserve_order))
 
     def decide_batch(
-        self, states: Sequence[Any], questions: QuestionSet, use_cache: bool = True
+        self, states: Sequence[Any], questions: QuestionSet, use_cache: bool = True, preserve_order: bool = False
     ) -> list[DecisionResult]:
-        return self._run(self.client.decide_batch(states, questions, use_cache))
+        return self._run(self.client.decide_batch(states, questions, use_cache, preserve_order))
 
     def close(self) -> None:
         self._run(self.client.__aexit__(None, None, None))

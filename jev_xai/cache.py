@@ -12,8 +12,11 @@ from pathlib import Path
 from typing import Any
 
 
-def payload_key(model_digest: str, payload: dict[str, Any]) -> str:
-    blob = json.dumps({"digest": model_digest, "payload": payload}, sort_keys=True, ensure_ascii=False)
+def payload_key(model_digest: str, payload: dict[str, Any], sort_keys: bool = True) -> str:
+    if not sort_keys:
+        blob = json.dumps({"digest": model_digest, "ordered_payload": payload}, sort_keys=False, ensure_ascii=False)
+    else:
+        blob = json.dumps({"digest": model_digest, "payload": payload}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
