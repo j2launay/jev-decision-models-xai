@@ -1,0 +1,197 @@
+{
+  "config": {
+    "models": [
+      "clef-flash:latest",
+      "nimble:latest"
+    ],
+    "base_url": "http://localhost:11434",
+    "concurrency": 4,
+    "timeout_s": 180.0,
+    "seed": 20261004,
+    "n_esnli_per_class": 20,
+    "triage_counts": {
+      "immediate": 14,
+      "urgent": 13,
+      "non_urgent": 13
+    },
+    "n_hans": 50,
+    "unit": "word",
+    "secondary_unit": "subword",
+    "mask_punctuation": false,
+    "mask_mode": "delete",
+    "ablation_mask_mode": "placeholder",
+    "placeholder": "[MASK]",
+    "attribution_methods": [
+      "loo",
+      "lime",
+      "kernelshap",
+      "s1_shap",
+      "random"
+    ],
+    "shap_nsamples": 64,
+    "convergence_budgets": [
+      128,
+      256,
+      512,
+      1024
+    ],
+    "convergence_n_examples": 10,
+    "attribution_sources": [
+      "esnli",
+      "triage_synth"
+    ],
+    "ece_bins": 10,
+    "bootstrap_resamples": 1000,
+    "ci_alpha": 0.05,
+    "benchmark_n_sequential": 20,
+    "benchmark_concurrency_levels": [
+      1,
+      2,
+      4,
+      8
+    ],
+    "benchmark_n_concurrent": 32,
+    "raw_dir": "C:\\Users\\julie\\Documents\\code\\personal_projects\\jev-decision-models-xai\\data\\raw",
+    "dataset_path": "C:\\Users\\julie\\Documents\\code\\personal_projects\\jev-decision-models-xai\\data\\poc\\dataset.parquet",
+    "cache_path": "C:\\Users\\julie\\Documents\\code\\personal_projects\\jev-decision-models-xai\\cache\\responses.sqlite",
+    "results_dir": "C:\\Users\\julie\\Documents\\code\\personal_projects\\jev-decision-models-xai\\results"
+  },
+  "model_digests": {
+    "clef-flash:latest": "73e026ff389b28464bb26f8978f3164851a76832f0d339032747e2c56f98ea29",
+    "nimble:latest": "6aa3fde96874d5d9f03306e795016e232610aaa5f19efcb107bf9311c712ccd9"
+  },
+  "ollama_version": "0.40.13",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "packages": {
+    "numpy": "2.5.3",
+    "pandas": "3.0.6",
+    "shap": "0.52.0",
+    "scikit-learn": "1.9.1",
+    "scipy": "1.18.1",
+    "httpx": "0.28.1",
+    "pydantic": "2.13.5",
+    "tokenizers": "0.23.2",
+    "matplotlib": "3.11.2",
+    "pyarrow": "25.0.1"
+  },
+  "dataset_sha256": "2dac68423d5d93bba80cd0c8fb696ba591cae6b376f85f755202b8915be007fa",
+  "perturbations": [
+    {
+      "name": "typo_05",
+      "kind": "typo",
+      "rate": 0.05
+    },
+    {
+      "name": "typo_10",
+      "kind": "typo",
+      "rate": 0.1
+    },
+    {
+      "name": "typo_20",
+      "kind": "typo",
+      "rate": 0.2
+    },
+    {
+      "name": "distractor",
+      "kind": "distractor",
+      "rate": 0.0
+    },
+    {
+      "name": "case_punct",
+      "kind": "case_punct",
+      "rate": 0.0
+    }
+  ],
+  "invocations": [
+    {
+      "at": "2026-10-05T11:15:08",
+      "models": [
+        "tev1:0.8b"
+      ],
+      "stages": [
+        "predictions",
+        "interference"
+      ],
+      "limit": null
+    },
+    {
+      "at": "2026-10-05T18:46:18",
+      "models": [
+        "tev1:0.8b"
+      ],
+      "stages": [
+        "attribution",
+        "convergence",
+        "secondary"
+      ],
+      "limit": null
+    },
+    {
+      "at": "2026-11-02T20:16:50",
+      "models": [
+        "tev1:0.8b"
+      ],
+      "stages": [
+        "convergence"
+      ],
+      "limit": null
+    },
+    {
+      "at": "2026-11-02T20:30:31",
+      "models": [
+        "tev1:0.8b"
+      ],
+      "stages": [
+        "attribution",
+        "secondary",
+        "convergence"
+      ],
+      "limit": null
+    },
+    {
+      "at": "2026-11-02T21:23:13",
+      "models": [
+        "tev1:latest"
+      ],
+      "stages": [
+        "predictions",
+        "interference"
+      ],
+      "limit": null
+    },
+    {
+      "at": "2026-11-02T21:37:36",
+      "models": [
+        "tev1:latest"
+      ],
+      "stages": [
+        "attribution"
+      ],
+      "limit": 12
+    },
+    {
+      "at": "2026-11-02T21:58:55",
+      "models": [
+        "nimble:latest",
+        "clef-flash:latest"
+      ],
+      "stages": [
+        "predictions",
+        "interference"
+      ],
+      "limit": null
+    },
+    {
+      "at": "2026-11-03T10:33:56",
+      "models": [
+        "clef-flash:latest",
+        "nimble:latest"
+      ],
+      "stages": [
+        "attribution"
+      ],
+      "limit": 6
+    }
+  ]
+}
