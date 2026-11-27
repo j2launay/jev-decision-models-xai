@@ -41,18 +41,7 @@ tmlr_temp/
 *.tar.gz
 arxiv_build/
 
-# LaTeX build artifacts & internal review drafts
-paper/*.aux
-paper/*.bbl
-paper/*.blg
-paper/*.log
-paper/*.out
-paper/*.toc
-paper/*.synctex*
-paper/*.fdb_latexmk
-paper/*.fls
-paper/*_diff.pdf
-paper/*_diff.tex
-paper/*_tmlr_anon.*
+# LaTeX manuscript & build artifacts
+paper/
 
 settings.json
