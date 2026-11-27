@@ -1,38 +1,58 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
 # Python
 .venv/
 __pycache__/
 *.pyc
 .pytest_cache/
 
-# Data & Tokenizers (large files)
+# Raw data & tokenizers (keep only benchmark JSONL)
 data/raw/*
-!data/raw/tensor_trust_150.jsonl
-!data/raw/tensor_trust_250.jsonl
+!data/raw/tensor_trust_300.jsonl
 data/tokenizers/
 
-# Cache & Scratch
+# SQLite caches & scratch
 cache/
 scratch/
-results/*
-!results/tensor_trust/
-!results/tensor_trust/metrics_summary.json
-!results/tensor_trust_250/
-!results/tensor_trust_250/metrics_summary_250.json
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 
-# Temp archives
+# Published benchmark results (Parquet & JSON summaries)
+results/*
+!results/ablations/
+!results/expanded-450/
+!results/expanded-900/
+!results/interference-controls/
+!results/latency/
+!results/planted-v2/
+!results/posthoc/
+!results/statistical_audit.json
+!results/tensor_trust/
+!results/xai-100/
+
+# Temp archives & build bundles
 tmlr_temp/
 *.zip
+*.tar.gz
+arxiv_build/
 
-# LaTeX build artifacts
+# LaTeX build artifacts & internal review drafts
 paper/*.aux
 paper/*.bbl
 paper/*.blg
 paper/*.log
 paper/*.out
 paper/*.toc
-paper/*.synctex.gz
+paper/*.synctex*
 paper/*.fdb_latexmk
 paper/*.fls
-paper/main_v2.*
+paper/*_diff.pdf
+paper/*_diff.tex
+paper/*_tmlr_anon.*
 
 settings.json

@@ -26,13 +26,19 @@ from . import calibration as cal
 
 EPS = 1e-6
 MODELS = {
+    "laya:latest": "results/expanded-900/laya-latest",
     "tev1:0.8b": "results/expanded-900/tev1-0.8b",
+    "d1:3b-q8_0": "results/expanded-900/d1-3b-q8_0",
     "tev1:latest": "results/expanded-900/tev1-latest",
     "nimble:latest": "results/expanded-900/nimble-latest",
     "clef-flash:latest": "results/expanded-900/clef-flash-latest",
-    "clef:27b": "results/expanded-450/clef-27b",
+    "clef:27b": "results/expanded-900/clef-27b",
+    "qwen3.5-4b-logprob": "results/expanded-900/qwen3.5-4b-logprob",
+    "qwen3.5-4b-json": "results/expanded-900/qwen3.5-4b-json",
+    "qwen3.5-4b-cot": "results/expanded-900/qwen3.5-4b-cot",
     "gemma4-logprob": "results/expanded-900/gemma4-logprob",
-    "gemma4-json": "results/expanded-450/gemma4-json",
+    "gemma4-json": "results/expanded-900/gemma4-json",
+    "gemma4-cot": "results/expanded-900/gemma4-cot",
 }
 
 

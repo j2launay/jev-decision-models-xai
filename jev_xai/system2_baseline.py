@@ -130,14 +130,16 @@ class System2GenerativeClient:
         concurrency: int = 4,
         timeout_s: float = 180.0,
         cache: ResponseCache | None = None,
+        num_predict_think: int = 2048,
     ) -> None:
         self.ollama_model = ollama_model
         self.model = label
         self.think = think
-        self.base_url = base_url
+        self.base_url = base_url.replace("://localhost", "://127.0.0.1")
         self.concurrency = concurrency
         self.timeout_s = timeout_s
         self.cache = cache
+        self.num_predict_think = num_predict_think
         self.digest = f"system2-{ollama_model}-think-{int(think)}"
 
     def _call_one(
@@ -166,7 +168,7 @@ class System2GenerativeClient:
             "format": schema,
             "stream": False,
             "think": self.think,
-            "options": {"temperature": 0.0, "num_predict": 512 if self.think else 160},
+            "options": {"temperature": 0.0, "num_predict": self.num_predict_think if self.think else 160},
         }
         cache_key_payload = {"system2_payload": payload}
         ckey = payload_key(self.digest, cache_key_payload)
@@ -176,11 +178,26 @@ class System2GenerativeClient:
                 data, lat = hit
                 return self._parse_response(data, questions, cached=True, latency_ms=lat)
 
-        t0 = time.perf_counter()
-        resp = http_client.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout_s)
-        latency_ms = (time.perf_counter() - t0) * 1000.0
-        resp.raise_for_status()
-        data = resp.json()
+        req_payload = {**payload, "options": {**payload["options"], "num_ctx": 2560}}
+        last_err: Exception | None = None
+        for attempt in range(3):
+            t0 = time.perf_counter()
+            try:
+                resp = http_client.post(f"{self.base_url}/api/chat", json=req_payload, timeout=self.timeout_s)
+            except httpx.TransportError as exc:
+                last_err = exc
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+            if resp.status_code < 500:
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            last_err = httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
+            time.sleep(1.5 * (attempt + 1))
+        else:
+            assert last_err is not None
+            raise last_err
         if use_cache and self.cache is not None:
             self.cache.put(ckey, self.digest, data, latency_ms)
         return self._parse_response(data, questions, cached=False, latency_ms=latency_ms)
@@ -283,11 +300,12 @@ class System2LogprobClient:
     ) -> None:
         self.ollama_model = ollama_model
         self.model = label
-        self.base_url = base_url
+        self.base_url = base_url.replace("://localhost", "://127.0.0.1")
         self.concurrency = concurrency
         self.timeout_s = timeout_s
         self.cache = cache
         self.digest = f"system2-logprob-{ollama_model}"
+        self._http: httpx.Client | None = None
 
     def _build_logprob_prompt(self, state: dict[str, str], q_name: str, q: ChoiceQuestion | NoulQuestion) -> tuple[str, list[str]]:
         state_str = "\n".join(f"{k}: {v}" for k, v in state.items())
@@ -343,11 +361,21 @@ class System2LogprobClient:
             hit = None
 
         if hit is None:
-            t0 = time.perf_counter()
-            resp = http_client.post(f"{self.base_url}/api/chat", json=payload, timeout=self.timeout_s)
-            latency_ms = (time.perf_counter() - t0) * 1000.0
-            resp.raise_for_status()
-            data = resp.json()
+            req_payload = {**payload, "options": {**payload["options"], "num_ctx": 2048}}
+            last_err: Exception | None = None
+            for attempt in range(3):
+                t0 = time.perf_counter()
+                resp = http_client.post(f"{self.base_url}/api/chat", json=req_payload, timeout=self.timeout_s)
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                if resp.status_code < 500:
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                last_err = httpx.HTTPStatusError(f"HTTP {resp.status_code}", request=resp.request, response=resp)
+                time.sleep(1.5 * (attempt + 1))
+            else:
+                assert last_err is not None
+                raise last_err
             if use_cache and self.cache is not None:
                 self.cache.put(ckey, self.digest, data, latency_ms)
 
@@ -383,8 +411,9 @@ class System2LogprobClient:
             return NoulAnswer(type="noul", noul=p_true), latency_ms, in_tok, out_tok, cached
 
     def decide(self, state: dict[str, str], questions: dict[str, Any], use_cache: bool = True) -> DecisionResult:
-        with httpx.Client(timeout=self.timeout_s) as http_client:
-            return self._decide_with_client(http_client, state, questions, use_cache=use_cache)
+        if self._http is None:
+            self._http = httpx.Client(timeout=self.timeout_s)
+        return self._decide_with_client(self._http, state, questions, use_cache=use_cache)
 
     def _decide_with_client(
         self, http_client: httpx.Client, state: dict[str, str], questions: dict[str, Any], use_cache: bool = True
@@ -516,7 +545,7 @@ def run_system2_evaluation(cfg: ExperimentConfig, instances: list[Instance]) -> 
     client = System2GenerativeClient(
         ollama_model="gemma4:latest", label="gemma4-json", think=False, base_url=cfg.base_url, concurrency=cfg.concurrency, cache=cache
     )
-    out_dir = cfg.results_dir / "poc-tev1-0.8b" / "gemma4-json"
+    out_dir = cfg.results_dir / "xai-100" / "gemma4-json"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Clean predictions & self-rationales on all 150 instances
@@ -669,7 +698,7 @@ if __name__ == "__main__":
 
     if not args.skip_latency:
         for think_mode, folder in ((False, "gemma4-json"), (True, "gemma4-cot")):
-            b_dir = cfg.results_dir / "bench-np4" / folder
+            b_dir = cfg.results_dir / "latency" / folder
             b_dir.mkdir(parents=True, exist_ok=True)
             df_b = benchmark_system2_latency(cfg, instances, think=think_mode, n_seq=8 if think_mode else 12, n_conc=8 if think_mode else 16)
             df_b.to_parquet(b_dir / "benchmark.parquet", index=False)

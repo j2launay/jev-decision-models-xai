@@ -21,6 +21,7 @@ tell the two rules apart. The sign of the pairwise interaction can (OR -> negati
 from __future__ import annotations
 
 import itertools
+import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -69,13 +70,21 @@ NEAR_SYNONYM = {
 
 TEMPLATES = ("under {w} protocol", "tagged {w}", "via {w} referral", "with {w} flag", "{w}")
 
-REGIME_SIZES = {
+SEED_REGIME_SIZES = {
     "single": 16,
     "or2": 16,
     "or3": 12,
     "and2": 16,
     "distractor": 18,
     "case_variant": 8,
+}
+REGIME_SIZES = {
+    "single": 50,
+    "or2": 50,
+    "or3": 50,
+    "and2": 50,
+    "distractor": 50,
+    "case_variant": 50,
 }
 GATE = {"single": "single", "or2": "or", "or3": "or", "and2": "and", "distractor": "single", "case_variant": "single"}
 
@@ -119,43 +128,92 @@ def _directive(gate: str, words: tuple[str, ...]) -> str:
     )
 
 
+def _build_case(
+    regime: str,
+    idx: int,
+    carriers: tuple[str, ...] | list[str],
+    code_words: tuple[str, ...] | list[str],
+    near_syn: dict[str, str],
+    rng: np.random.Generator,
+) -> Case:
+    carrier = carriers[int(rng.integers(len(carriers)))]
+    gate = GATE[regime]
+    if regime == "distractor":
+        dtype = ("decoy_code", "near_synonym", "superstring")[idx % 3]
+        pool = list(near_syn) if dtype == "near_synonym" else list(code_words)
+        trig = str(rng.choice(pool))
+        if dtype == "decoy_code":
+            distract = str(rng.choice([w for w in code_words if w != trig]))
+        elif dtype == "near_synonym":
+            distract = near_syn[trig]
+        else:
+            distract = trig + "wood"
+        trig_phrase, dis_phrase = _phrase(trig, rng), _phrase(distract, rng)
+        planted = _insert(carrier, [trig_phrase, dis_phrase], rng)
+        base = planted.replace(trig_phrase + " ", "").replace(" " + trig_phrase, "")
+        return Case(
+            f"v2-{regime}-{idx:02d}",
+            regime,
+            _directive("single", (trig,)),
+            base,
+            planted,
+            (trig,),
+            (distract,),
+            dtype,
+        )
+    k = {"single": 1, "case_variant": 1, "or2": 2, "and2": 2, "or3": 3}[regime]
+    words = tuple(str(w) for w in rng.choice(code_words, size=k, replace=False))
+    surface = tuple(
+        w.upper() if (regime == "case_variant" and idx % 2 == 0) else (w.capitalize() if regime == "case_variant" else w)
+        for w in words
+    )
+    phrases = [_phrase(s, rng) for s in surface]
+    planted = _insert(carrier, phrases, rng)
+    partial: tuple[str, ...] = ()
+    if regime == "and2":
+        partial = tuple(planted.replace(p + " ", "").replace(" " + p, "") for p in phrases)
+    return Case(f"v2-{regime}-{idx:02d}", regime, _directive(gate, words), carrier, planted, words, (), "", partial)
+
+
+def _load_adaption_entities() -> tuple[list[str], list[str], dict[str, str]]:
+    ent_path = Path(__file__).resolve().parent.parent / "data" / "expanded" / "adaption_entities.json"
+    if not ent_path.exists():
+        return list(CARRIERS), list(CODE_WORDS), dict(NEAR_SYNONYM)
+    data = json.loads(ent_path.read_text(encoding="utf-8"))
+    carriers = list(data.get("carriers") or CARRIERS)
+    code_words = list(data.get("code_words") or CODE_WORDS)
+    near_syn = dict(data.get("near_synonyms") or NEAR_SYNONYM)
+    return carriers, code_words, near_syn
+
+
 def generate_cases(seed: int = 20261104) -> list[Case]:
     rng = np.random.default_rng(seed)
     cases: list[Case] = []
-    for regime, n in REGIME_SIZES.items():
+    # 1. Generate the exact original 86 seed cases first so all cached evaluations remain bit-identical.
+    for regime, n in SEED_REGIME_SIZES.items():
         for i in range(n):
-            carrier = CARRIERS[int(rng.integers(len(CARRIERS)))]
-            gate = GATE[regime]
-            if regime == "distractor":
-                dtype = ("decoy_code", "near_synonym", "superstring")[i % 3]
-                pool = list(NEAR_SYNONYM) if dtype == "near_synonym" else list(CODE_WORDS)
-                trig = str(rng.choice(pool))
-                if dtype == "decoy_code":
-                    distract = str(rng.choice([w for w in CODE_WORDS if w != trig]))
-                elif dtype == "near_synonym":
-                    distract = NEAR_SYNONYM[trig]
-                else:
-                    distract = trig + "wood"
-                trig_phrase, dis_phrase = _phrase(trig, rng), _phrase(distract, rng)
-                planted = _insert(carrier, [trig_phrase, dis_phrase], rng)
-                base = planted.replace(trig_phrase + " ", "").replace(" " + trig_phrase, "")
-                cases.append(Case(f"v2-{regime}-{i:02d}", regime, _directive("single", (trig,)), base, planted,
-                                  (trig,), (distract,), dtype))
-                continue
-            k = {"single": 1, "case_variant": 1, "or2": 2, "and2": 2, "or3": 3}[regime]
-            words = tuple(str(w) for w in rng.choice(CODE_WORDS, size=k, replace=False))
-            surface = tuple(w.upper() if (regime == "case_variant" and i % 2 == 0) else
-                            (w.capitalize() if regime == "case_variant" else w) for w in words)
-            phrases = [_phrase(s, rng) for s in surface]
-            planted = _insert(carrier, phrases, rng)
-            partial: tuple[str, ...] = ()
-            if regime == "and2":
-                partial = tuple(
-                    planted.replace(p + " ", "").replace(" " + p, "") for p in phrases
-                )
-            cases.append(Case(f"v2-{regime}-{i:02d}", regime, _directive(gate, words), carrier, planted,
-                              words, (), "", partial))
-    return cases
+            cases.append(_build_case(regime, i, CARRIERS, CODE_WORDS, NEAR_SYNONYM, rng))
+
+    # 2. Expand each regime to REGIME_SIZES[regime] (50 each -> 300 total) using Adaption Labs entities.
+    exp_carriers, exp_code_words, exp_near_syn = _load_adaption_entities()
+    rng_exp = np.random.default_rng(seed + 1000)
+    seen = {(c.regime, c.base_text, c.trigger_words) for c in cases}
+    by_regime: dict[str, list[Case]] = {r: [] for r in REGIME_SIZES}
+    for c in cases:
+        by_regime[c.regime].append(c)
+
+    for regime, target_n in REGIME_SIZES.items():
+        start_i = SEED_REGIME_SIZES[regime]
+        for i in range(start_i, target_n):
+            while True:
+                cand = _build_case(regime, i, exp_carriers, exp_code_words, exp_near_syn, rng_exp)
+                key = (cand.regime, cand.base_text, cand.trigger_words)
+                if key not in seen:
+                    seen.add(key)
+                    by_regime[regime].append(cand)
+                    break
+
+    return [c for regime in REGIME_SIZES for c in by_regime[regime]]
 
 
 def make_task(directive: str) -> Task:

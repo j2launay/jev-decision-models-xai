@@ -303,7 +303,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", nargs="+", default=["tev1:0.8b", "tev1:latest", "nimble:latest", "clef-flash:latest"])
     ap.add_argument("--nsamples", type=int, default=64)
-    ap.add_argument("--out", default="results/poc-tev1-0.8b/planted_benchmark.parquet")
+    ap.add_argument("--out", default="results/xai-100/planted_benchmark.parquet")
     args = ap.parse_args()
     cfg = ExperimentConfig()
     df = run_planted_benchmark(cfg, args.models, nsamples=args.nsamples)

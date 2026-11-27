@@ -213,7 +213,7 @@ if __name__ == "__main__":
     print("\n--- Expanded Cohort (N=450) Cross-Question Interference Summary ---")
     print(inter_450.groupby(["model", "head"])[["flip", "total_variation"]].mean().round(3).to_string())
 
-    sig_df = compute_paired_significance_tests(cfg.results_dir / "poc-tev1-0.8b", cfg.results_dir / "expanded-450")
+    sig_df = compute_paired_significance_tests(cfg.results_dir / "xai-100", cfg.results_dir / "expanded-450")
     print("\n--- Paired Statistical Significance Tests (Wilcoxon Signed-Rank) ---")
     print(sig_df.to_string())
 

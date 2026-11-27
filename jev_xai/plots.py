@@ -16,7 +16,7 @@ GRID = np.linspace(0.0, 1.0, 21)
 
 SOURCE_LABELS = {"esnli": "e-SNLI", "hans": "HANS", "triage_synth": "Clinical Triage"}
 HEAD_LABELS = {"label": "Choice Head", "noul": "Noul Head"}
-METHOD_LABELS = {"loo": "LOO", "lime": "LIME", "kernelshap": "KernelSHAP", "s1_shap": "S1-SHAP (ours)", "random": "Random"}
+METHOD_LABELS = {"loo": "LOO", "lime": "LIME", "kernelshap": "KernelSHAP", "s1_shap": "S1-SHAP", "random": "Random"}
 
 
 def _safe(name: str) -> str:
@@ -46,7 +46,6 @@ def reliability_diagrams(bins: pd.DataFrame, out: Path, condition: str = "clean"
                 ax.set_ylabel("Accuracy", fontsize=9.5)
                 ax.grid(True, linestyle="--", alpha=0.3)
         axes[0][0].legend(fontsize=7.5, loc="upper left")
-        fig.suptitle(f"Reliability Diagrams — {model} ({condition}, {binning} bins)", fontsize=12, fontweight="bold")
         fig.tight_layout()
         fig.savefig(out / f"reliability_{_safe(model)}_{condition}_{binning}.png", dpi=160)
         plt.close(fig)
@@ -101,7 +100,6 @@ def deletion_insertion(faith: pd.DataFrame, out: Path) -> None:
                 axes[i][j].set_ylim(0, 1.02)
                 axes[i][j].grid(True, linestyle="--", alpha=0.3)
                 axes[i][j].legend(fontsize=8, loc="upper right" if i == 1 else "lower left")
-        fig.suptitle(f"Deletion / insertion curves — {model} — {unit}")
         fig.tight_layout()
         fig.savefig(out / f"deletion_insertion_{_safe(model)}_{unit}.png", dpi=130)
         plt.close(fig)
