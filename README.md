@@ -1,4 +1,4 @@
-# Auditing Open-Weight Decision Models: Confidence Semantics, Cross-Query Interference, and Saturated Attributions
+# Can the Confidence and Decisions of System 1 Models Be Trusted? An Explainability and Perturbation Audit of Jev-Style Decision Models
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.12521-b31b1b.svg)](https://arxiv.org/abs/2611.12521)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -6,7 +6,7 @@
 [![Reproducibility](https://img.shields.io/badge/Reproducibility-Bit--Identical-success.svg)](#reproducibility)
 
 This repository contains the official codebase, datasets, and benchmark results for the paper:
-> **"Auditing Open-Weight Decision Models: Confidence Semantics, Cross-Query Interference, and Saturated Attributions"**  
+> **"Can the Confidence and Decisions of System 1 Models Be Trusted? An Explainability and Perturbation Audit of Jev-Style Decision Models"**  
 > *Julien Delaunay*  
 > Preprint, November 2026.
 
@@ -173,8 +173,8 @@ uv run python -m jev_xai.eval_tensor_trust --model tev1:latest
 If you find this work, codebase, or benchmark useful in your research, please cite:
 
 ```bibtex
-@article{delaunay2026auditing,
-  title   = {Auditing Open-Weight Decision Models: Confidence Semantics, Cross-Query Interference, and Saturated Attributions},
+@article{delaunay2026confidence,
+  title   = {Can the Confidence and Decisions of System 1 Models Be Trusted? An Explainability and Perturbation Audit of Jev-Style Decision Models},
   author  = {Delaunay, Julien},
   journal = {arXiv preprint arXiv:2611.12521},
   year    = {2026},
