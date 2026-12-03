@@ -1,6 +1,7 @@
 # Can the Confidence and Decisions of System 1 Models Be Trusted? An Explainability and Perturbation Audit of Jev-Style Decision Models
 
 [![arXiv](https://img.shields.io/badge/arXiv-2611.12521-b31b1b.svg)](https://arxiv.org/abs/2611.12521)
+[![Live Demo](https://img.shields.io/badge/Interactive%20Demo-GitHub%20Pages-6366f1.svg)](https://j2launay.github.io/jev-decision-models-xai/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Reproducibility](https://img.shields.io/badge/Reproducibility-Bit--Identical-success.svg)](#reproducibility)
@@ -84,10 +85,14 @@ jev-decision-models-xai/
 │   │   └── adaption_entities.json        # Expanded clinical notes & code-word pools
 │   └── planted_v2/
 │       └── cases.json                    # Full 300-case Planted System-Rule v2 suite (50/regime)
+├── docs/                                 # Static GitHub Pages interactive XAI demo
+│   ├── index.html                        # Dual-mode web UI (static showcase + live Ollama)
+│   └── examples.json                     # Pre-computed 256-coalition S1-SHAP / LIME attributions
 ├── jev_xai/                              # Core Python framework
 │   ├── client.py                         # Typed schema client (Ollama System 1 / Jev)
 │   ├── system2_baseline.py               # Same-backbone & cross-family System 2 (1-Tok/JSON/CoT)
 │   ├── attribution.py                    # LOO, LIME, KernelSHAP, S1-SHAP
+│   ├── web_demo.py                       # Real-time streaming guardrail XAI server & static exporter
 │   ├── eval_tensor_trust.py              # Adversarial prompt-injection benchmark & SHAP timings
 │   ├── experiment.py                     # Deterministic SQLite caching & calibration evaluation
 │   ├── interference_controls.py          # Ordering, permutation, and neutral dummy controls
@@ -156,6 +161,21 @@ uv run python -m jev_xai.run_benchmarks --profiling --noul-ablation --cot
 
 # Standalone Tensor Trust guardrail evaluation (N=300)
 uv run python -m jev_xai.eval_tensor_trust --model tev1:latest
+```
+
+### 5. Interactive Prompt-Injection Guardrail & XAI Demo
+
+An interactive web inspector ([live GitHub Pages showcase](https://j2launay.github.io/jev-decision-models-xai/)) lets you inspect System-1 guardrail predictions alongside token-level **S1-SHAP (Logit)**, **LIME**, and **KernelSHAP (Prob)** attributions computed from shared coalitions:
+
+- **Static GitHub Pages Mode:** Browse 12 curated prompts across all four Tensor Trust cohorts (*Instruction Hijacking*, *Secret Extraction*, *Hard Benign*, *Standard Benign*) pre-computed at `M=256` coalitions across all three evaluated architectural families (`Tev1-4B`, `d1-3B`, and `Laya-421M`), with instantaneous switching across models and explanation methods.
+- **Live Local Mode (Custom Prompts):** Run the streaming backend against your local Ollama instance to evaluate arbitrary prompts in quasi real-time:
+
+```bash
+# Launch live web interface at http://127.0.0.1:8051
+uv run python -m jev_xai.web_demo --open
+
+# Regenerate docs/examples.json (256 coalitions per example)
+uv run python -m jev_xai.web_demo --export-static
 ```
 
 ---
